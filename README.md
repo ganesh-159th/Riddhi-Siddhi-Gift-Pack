@@ -22,7 +22,7 @@ Everything is deployed through GitHub Actions — there is no manual path to pro
 - Admin panel with login, product editing, validation, preview, version history and rollback
 - Product images stored in S3, with variants generated at upload time
 - SEO: sitemap, robots, Open Graph image, canonical URLs and LocalBusiness structured data
-- Terraform/CloudFormation infrastructure, automated backups, monitoring and cost guardrails
+- Terraform-managed infrastructure (legacy CloudFormation template kept for reference), automated backups, monitoring and cost guardrails
 - CI with lint, unit tests, coverage thresholds, Playwright E2E, dependency and security scans
 
 ## Tech stack
@@ -32,7 +32,7 @@ Everything is deployed through GitHub Actions — there is no manual path to pro
 | Frontend | React 19, Vite 8, Tailwind CSS 4, i18next |
 | Backend | AWS Lambda, API Gateway, SSM Parameter Store, Node.js |
 | Storage & delivery | S3, CloudFront, ACM/Route53 (pending #129) |
-| Infrastructure | Terraform, CloudFormation, GitHub Actions (OIDC) |
+| Infrastructure | Terraform (production source of truth), CloudFormation (legacy reference), GitHub Actions (OIDC) |
 | Testing | Vitest, Testing Library, Playwright, ESLint, npm audit, Snyk, ZAP, CodeQL |
 
 ## Quick links
@@ -89,31 +89,22 @@ Everything is gated by CI/CD. There is no path to production that bypasses the p
 
 ## One-time AWS setup
 
-> **Prefer the CloudFormation template.** `provision/cloudformation/site.yaml` describes
-> every AWS resource this project needs. For an **existing** deployment, adopt it with
-> `provision/cloudformation/adopt.sh` — it *imports* the live resources rather than
-> recreating them, which matters because a recreated CloudFront distribution gets a new
-> `*.cloudfront.net` domain (the current one, `dd4hzdnwrj3px.cloudfront.net`, is not
-> resettable) and would mean a DNS change and broken links.
+> **Production is Terraform-managed.** `infra/environments/prod` is the source of truth for
+> every live resource, including the Lambda + API Gateway behind `submit-enquiry`. The
+> `riddhi-site` CloudFormation stack no longer exists; `provision/cloudformation/site.yaml`
+> is a legacy reference (it has no API Gateway). Do not apply it to the live account —
+> two IaC systems must never manage the same resources.
 >
 > ```bash
-> export ADMIN_API_ORIGIN=https://<api-id>.execute-api.ap-south-1.amazonaws.com
-> ALERT_EMAIL=you@example.com provision/cloudformation/adopt.sh            # dry run
-> ALERT_EMAIL=you@example.com provision/cloudformation/adopt.sh --execute  # adopt
-> provision/cloudformation/verify-live-headers.sh                           # confirm at the edge
+> export ADMIN_API_ORIGIN=$(terraform -chdir=infra/environments/prod output -raw aws_api_url | sed 's|/prod$||')
+> provision/cloudformation/verify-live-headers.sh   # confirm headers at the edge
 > ```
 >
-> The manual steps below are kept only as a record of how the current stack was built by
-> hand. Note they contain two inaccuracies that the template corrects: the bucket is
-> **private behind CloudFront OAC**, not statically hosted, and the OIDC trust policy scopes
-> to `repo:ganesh-159th/*` rather than a specific repository.
-
-> **Terraform equivalent (issue #38).** `infra/` holds the same stack as Terraform — local
-> modules, an S3+DynamoDB state backend, an `import-live.sh` that adopts the existing
-> resources, and a `.github/workflows/terraform.yml` that runs `plan` on PRs and `apply` on
-> `main` behind approval. Pick **one** source of truth: CloudFormation or Terraform, never
-> both against the same resources. To switch to Terraform, delete the `riddhi-site` stack
-> (its resources are `DeletionPolicy: Retain`) and follow `infra/README.md`.
+> The manual steps below are kept only as a record of how the stack was first built by
+> hand. They predate Terraform and contain two inaccuracies: the bucket is **private
+> behind CloudFront OAC**, not statically hosted, and the OIDC trust policy scopes
+> to `repo:ganesh-159th/*` rather than a specific repository. See `infra/README.md` for
+> drift detection and the one-time import path used on a fresh account.
 
 1. **S3 bucket** — create a bucket (e.g. `riddhi-siddhi-gift-pack-prod`), keep it **private** and
    serve it through CloudFront Origin Access Control (never enable Static website hosting —
@@ -273,29 +264,30 @@ snapshots and ~30 Lambda invocations/PUTs — still free tier. See
 
 ### Setting the guardrails up
 
-`provision/cloudformation/site.yaml` now manages the budget and its alerting
-(`CostAlertTopic`, `MonthlySpendBudget`) — it alerts at 50/80/100% of a **$1.00/month** cap
-plus a 100% forecast alert, all with real email subscribers.
+`infra/modules/cost-guardrails` manages the live budget and its alerting
+(`riddhi-site-monthly-spend`) — it alerts at 50/80/100% of a **$1.00/month** cap
+plus a 100% forecast alert, all with real email subscribers. The legacy
+`provision/cloudformation/site.yaml` describes the same values but no longer owns
+production.
 
 > The budget that existed before was `$5.00/month` with an **empty `Notifications` array**,
 > so it could never alert on anything. A budget without subscribers is decoration.
 
-> **Deprecated.** `site.yaml` is the source of truth for every guardrail below; this script
-> is a legacy print-only record kept for reference. Where the two disagree, the template
-> wins. Do not run its output against the production bucket — it would overwrite the real
-> budget with a `$0.01` cap. Its one piece of live logic is the `rollbacks/` lifecycle rule,
-> and it now reads the retention window out of `site.yaml` at runtime so the two cannot
-> drift.
+> **Deprecated.** `provision/generate-cost-guardrails.sh` is a legacy print-only record;
+> Terraform owns the live guardrails. Do not run its output against the production bucket
+> — it would overwrite the real budget with a `$0.01` cap. Its one relevant value is the
+> `rollbacks/` lifecycle window, which it reads out of `site.yaml` at runtime so the
+> executable files the CI gate checks cannot drift.
 
 `provision/generate-cost-guardrails.sh` still prints the older copy-pasteable commands
 (bucket tags, an S3 lifecycle rule for `rollbacks/`) and documents a **$0.01** cap rather
-than the template's `$1.00`.
+than Terraform's `$1.00`.
 
-**Rollback retention is 7 days everywhere.** `site.yaml` is the source of truth;
+**Rollback retention is 7 days everywhere.** Terraform sets the live S3 lifecycle rule;
 `deploy.yml` prunes to the same window and `generate-cost-guardrails.sh` derives its value
-from the template. The "Rollback retention is consistent" gate in
-`.github/workflows/ci.yml` asserts all three agree and fails the build if they don't, so
-this cannot silently drift again.
+from the legacy template. The "Rollback retention is consistent" gate in
+`.github/workflows/ci.yml` asserts the template, workflow and script agree and fails the
+build if they don't, so this cannot silently drift again.
 
 > This was previously stated three different ways (7 days in the template and `deploy.yml`,
 > ~30 in this file, 90 in `generate-cost-guardrails.sh`). The 90-day variant was also a
@@ -308,7 +300,7 @@ Verify the guardrails are actually live:
 
 ```bash
 # ADMIN_API_ORIGIN is the origin of `terraform output -raw aws_api_url` (no /prod path).
-ADMIN_API_ORIGIN=https://<api-id>.execute-api.ap-south-1.amazonaws.com \
+ADMIN_API_ORIGIN=$(terraform -chdir=infra/environments/prod output -raw aws_api_url | sed 's|/prod$||') \
   provision/cloudformation/verify-live-headers.sh   # includes budget-subscriber check
 ```
 
@@ -574,7 +566,6 @@ remaining blockers are the custom domain/HTTPS certificate (#129) and WAF/Shield
 The Netlify migration gate (#130) is complete. Remaining work is tracked in the
 [master checklist](https://github.com/ganesh-159th/Riddhi-Siddhi-Gift-Pack/issues/44):
 
-- #126 — contact form submission on AWS
 - #127 — admin CSP cross-origin API calls
 - #128 — WAF and endpoint rate limiting
 - #129 — custom domain and HTTPS certificate

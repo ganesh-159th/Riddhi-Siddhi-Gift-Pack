@@ -1,18 +1,20 @@
 # Terraform infrastructure (issue #38)
 
-This directory is Terraform IaC for the same AWS stack that
-`provision/cloudformation/site.yaml` describes: a private S3 bucket behind a
-CloudFront distribution (OAC), the two CloudFront Functions (index rewrite +
-`Permissions-Policy`), the security headers, the GitHub OIDC deploy role, and
-the cost guardrails (SNS + AWS Budget). It exists to satisfy the **"entire AWS
-stack reproducible with one command / drift detection / clean teardown"**
-acceptance criteria of issue #38.
+This directory is Terraform IaC for the production AWS stack in account
+`352329341119` (`ap-south-1`): a private S3 bucket behind a CloudFront
+distribution (OAC), the two CloudFront Functions (index rewrite +
+`Permissions-Policy`), the security headers, the GitHub OIDC deploy role, the
+cost guardrails (SNS + AWS Budget), and the Lambda + API Gateway that serve
+every `/api/*` route. It is the **source of truth for production**, including
+the contact API. `provision/cloudformation/site.yaml` is a legacy reference of
+the original hand-built resources: there is no active `riddhi-site` stack, and
+that template has no API Gateway.
 
 > **CloudFormation vs Terraform.** Do not run both against the same resources.
-> Pick one source of truth. The live account (`352329341119`) is currently on
-> the `riddhi-site` CloudFormation stack. To move it to Terraform, delete that
-> stack first (its resources are `DeletionPolicy: Retain`, so nothing is
-> deleted), then run `scripts/import-live.sh`. See "Adopting the live stack".
+> Production is Terraform-managed — do not apply the legacy template to the
+> live account. On a fresh account that still has a `riddhi-site` stack, delete
+> it first (its resources are `DeletionPolicy: Retain`, so nothing is deleted),
+> then run `scripts/import-live.sh`. See "Adopting the existing live resources".
 
 ## Layout
 
@@ -28,7 +30,8 @@ infra/
 │   ├── github-oidc/    # OIDC provider, cicd role, inline deploy policy
 │   ├── cost-guardrails/# SNS topic/subscription + monthly spend budget
 │   ├── backend-secrets/# SSM parameters read by the save-products Lambda
-│   └── save-products-api/# Lambda + API Gateway for POST /api/save-products
+│   ├── enquiries-storage/# private bucket for contact form submissions
+│   └── save-products-api/# Lambda + API Gateway for every /api/* route
 ├── environments/
 │   └── prod/           # the environment root that wires the modules together
 └── scripts/
@@ -109,10 +112,28 @@ GITHUB_TOKEN=ghp_... JWT_SECRET=... ADMIN_TOKEN=... ../../scripts/set-secrets.sh
 Set `admin_api_origin` and `public_api_origin` in `terraform.tfvars` to the origin
 part of `terraform output -raw aws_api_url` (drop the `/prod` stage path). The
 static-site module pins the admin and public CSPs to that origin; the admin CSP
-also allows the site bucket's S3 host. The CloudFormation route reuses the
-`AdminApiOrigin` parameter for both. Update these if the API address or site
-bucket changes. CI derives both variables from the `AWS_API_URL` repository
-variable, so that variable must stay set.
+also allows the site bucket's S3 host. The legacy CloudFormation template's
+`AdminApiOrigin` parameter is not used in production. Update these if the API
+address or site bucket changes. CI derives both variables from the `AWS_API_URL`
+repository variable, so that variable must stay set.
+
+To prove the deployed contact API is live (the state-backed output is the same
+value CI passes to the frontend):
+
+```bash
+API=$(terraform -chdir=infra/environments/prod output -raw aws_api_url)
+curl -i -X OPTIONS "$API/api/submit-enquiry"                       # 200 + CORS headers
+curl -i -X POST "$API/api/submit-enquiry" -H 'Content-Type: application/json' \
+  -d '{"name":"Spam Bot","phone":"+919999999999","tf_fill_ms":5000,"message":"buy now crypto"}'
+# 400 — content filter
+curl -i -X POST "$API/api/submit-enquiry" -H 'Content-Type: application/json' \
+  -d '{"name":"Launch Check","phone":"+919999999999","tf_fill_ms":5000,"message":"Please send a quote."}'
+# 200 + a new enquiries/<YYYY-MM-DD>/<uuid>.json object in the enquiries bucket
+```
+
+Verified live on 2026-11-29: `OPTIONS` 200 with CORS headers, spam POST 400,
+honeypot POST 200 (`honeypot: true`), valid POST 200 and the matching S3 object
+under `enquiries/2026-11-29/`. The test object was removed after verification.
 
 For a browser-level proof, run the opt-in CloudFront smoke (mocked API, no credentials):
 
@@ -267,15 +288,17 @@ and an approved merge applies it.
 
 ## Adopting the existing live resources
 
-Everything in the live account already exists, so `terraform apply` cannot
-create it. Import it instead (this replaces what `adopt.sh` does for
-CloudFormation). The script imports straight into the S3 backend created by
-`bootstrap`, so CI reads the same state — no local-then-migrate step:
+The production resources are already in Terraform state, so this migration is
+done. `import-live.sh` is the one-time path for adopting hand-built resources
+on a fresh account (it replaces what `adopt.sh` does for CloudFormation). It
+imports straight into the S3 backend created by `bootstrap`, so CI reads the
+same state — no local-then-migrate step:
 
 ```bash
-# 1. Remove the CloudFormation stack first. Every resource is
+# 1. Only if a legacy stack still exists. Every resource is
 #    DeletionPolicy: Retain, so nothing is deleted — but two sources of truth
-#    can never both manage them:
+#    can never both manage them. Production has no riddhi-site stack:
+aws cloudformation describe-stacks --stack-name riddhi-site --region ap-south-1
 aws cloudformation delete-stack --stack-name riddhi-site --region ap-south-1
 
 # 2. Import adopts the bucket, distribution, OAC, functions, OIDC provider,
