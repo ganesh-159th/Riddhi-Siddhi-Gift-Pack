@@ -1,17 +1,16 @@
 # AWS Provisioning for GitHub Actions Deploy (#36)
 
-> **Managed by CloudFormation now — read this first.** The live stack (account
-> `352329341119`, region `ap-south-1`) is described by
-> `provision/cloudformation/site.yaml` and the stack is named `riddhi-site`. Everything
-> below is the record of how the resources were originally built by hand; it is kept for
-> reference, but the template wins wherever the two disagree.
+> **Managed by Terraform — read this first.** The live stack (account
+> `352329341119`, region `ap-south-1`) is described by `infra/`, with its state in
+> `riddhi-terraform-state-352329341119`. There is no `riddhi-site` CloudFormation stack;
+> `provision/cloudformation/site.yaml` and everything below are the record of how the
+> resources were originally built by hand and are kept for reference only.
 >
-> - **Change something** → edit `site.yaml`, then
->   `aws cloudformation update-stack --stack-name riddhi-site ...` (see the
->   "already adopted" output of `adopt.sh --execute` for the exact command).
-> - **Re-adopt from scratch on a fresh account** → `adopt.sh` (two-phase import; the
->   header of that script explains why it is not `aws cloudformation import`).
-> - **Prove it works at the edge** → `ADMIN_API_ORIGIN=https://<api-id>.execute-api.ap-south-1.amazonaws.com provision/cloudformation/verify-live-headers.sh`
+> - **Change something** → edit `infra/` and open a PR; `.github/workflows/terraform.yml`
+>   plans it and applies on `main` after approval. See `infra/README.md`.
+> - **Re-adopt from scratch on a fresh account** → `infra/scripts/import-live.sh` (imports
+>   into the shared S3 backend; skips anything already in state).
+> - **Prove it works at the edge** → `ADMIN_API_ORIGIN=$(terraform -chdir=infra/environments/prod output -raw aws_api_url | sed 's|/prod$||') provision/cloudformation/verify-live-headers.sh`
 >   (security headers, cache headers, admin `connect-src`, branded 404, private bucket,
 >   budget subscribers).
 >
@@ -47,8 +46,9 @@ so that pushes to `main` deploy the site to **S3 + CloudFront** via **OIDC**
 6. Add a **Lifecycle rule** (under the bucket → Management → Lifecycle):
    - Rule for the `rollbacks/` prefix → **Expire after 7 days**.
    - This keeps rollback snapshots tidy and controls costs.
-   - 7 days is the retention window used everywhere: `site.yaml` is the source of
-     truth, `deploy.yml` prunes to the same window, and the "Rollback retention is
+   - 7 days is the retention window used everywhere: Terraform sets the live
+     lifecycle rule, the legacy `site.yaml` is the reference the CI gate uses,
+     and `deploy.yml` prunes to the same window. The "Rollback retention is
      consistent" gate in `.github/workflows/ci.yml` fails the build if they drift.
      Do **not** add a `GLACIER`/`DEEP_ARCHIVE` transition — both carry minimum
      storage durations (90 and 180 days) with no free-tier allowance, so they would
