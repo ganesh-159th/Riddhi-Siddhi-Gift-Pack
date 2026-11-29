@@ -7,19 +7,19 @@
 #     public GitHub API and S3, both reachable over the internet.
 #   * Secrets live in SSM Parameter Store (standard params are free) and are
 #     fetched at runtime, so they never enter Terraform state.
-#   * Rate limiting is an API Gateway usage plan, not WAF (~free vs ~$6/month).
+#   * Rate limiting is API Gateway stage throttling, not WAF (~free vs ~$6/month).
 #   * CloudWatch retention is set explicitly so logs cannot grow forever.
 
 locals {
   lambda_zip_path = var.lambda_zip_path != "" ? var.lambda_zip_path : "${path.root}/.build/save-products.zip"
 
   routes = {
-    "admin-login"       = { api_key_required = true }
-    "history-products"  = { api_key_required = true }
-    "rollback-products" = { api_key_required = true }
-    "presign-image"     = { api_key_required = true }
-    "process-image"     = { api_key_required = true }
-    "submit-enquiry"    = { api_key_required = false }
+    "admin-login"       = { public = false }
+    "history-products"  = { public = false }
+    "rollback-products" = { public = false }
+    "presign-image"     = { public = false }
+    "process-image"     = { public = false }
+    "submit-enquiry"    = { public = true }
   }
 }
 
@@ -195,7 +195,7 @@ resource "aws_lambda_function" "save_products" {
 }
 
 # ---------------------------------------------------------------------------
-# API Gateway (REST — usage plans are only supported on REST APIs)
+# API Gateway (REST — stage method settings are supported on REST APIs)
 # ---------------------------------------------------------------------------
 resource "aws_api_gateway_rest_api" "this" {
   name        = "${var.function_name}-api"
@@ -236,11 +236,10 @@ resource "aws_api_gateway_resource" "route" {
 resource "aws_api_gateway_method" "route_post" {
   for_each = local.routes
 
-  rest_api_id      = aws_api_gateway_rest_api.this.id
-  resource_id      = aws_api_gateway_resource.route[each.key].id
-  http_method      = "POST"
-  authorization    = "NONE"
-  api_key_required = each.value.api_key_required
+  rest_api_id   = aws_api_gateway_rest_api.this.id
+  resource_id   = aws_api_gateway_resource.route[each.key].id
+  http_method   = "POST"
+  authorization = "NONE"
 }
 
 resource "aws_api_gateway_method" "route_options" {
@@ -327,11 +326,10 @@ resource "aws_api_gateway_request_validator" "body" {
 }
 
 resource "aws_api_gateway_method" "post" {
-  rest_api_id      = aws_api_gateway_rest_api.this.id
-  resource_id      = aws_api_gateway_resource.save_products.id
-  http_method      = "POST"
-  authorization    = "NONE"
-  api_key_required = true
+  rest_api_id   = aws_api_gateway_rest_api.this.id
+  resource_id   = aws_api_gateway_resource.save_products.id
+  http_method   = "POST"
+  authorization = "NONE"
 
   request_models = {
     "application/json" = aws_api_gateway_model.save_products_request.name
@@ -340,8 +338,7 @@ resource "aws_api_gateway_method" "post" {
 }
 
 # Preflight is proxied to the Lambda, which answers 200 with the CORS headers
-# needed for the x-api-key request header. API keys are not required on OPTIONS
-# (browsers never send secrets on a preflight).
+# needed by the browser. OPTIONS is never throttled as a POST route.
 resource "aws_api_gateway_method" "options" {
   rest_api_id      = aws_api_gateway_rest_api.this.id
   resource_id      = aws_api_gateway_resource.save_products.id
@@ -434,8 +431,8 @@ resource "aws_lambda_permission" "csp_report_options" {
   source_arn    = "${aws_api_gateway_rest_api.this.execution_arn}/*/OPTIONS/api/csp-report"
 }
 
-# Gateway-generated responses (missing API key, throttling, quota, validation
-# failure, integration error) bypass the Lambda, so CORS must be added here too
+# Gateway-generated responses (throttling, validation failure, integration
+# error) bypass the Lambda, so CORS must be added here too
 # or the browser sees an opaque network error instead of the real status.
 # Every specific type that can be returned by this contract is covered; the
 # DEFAULT_* types catch anything else.
@@ -444,8 +441,6 @@ locals {
     "DEFAULT_4XX",
     "DEFAULT_5XX",
     "THROTTLED",
-    "QUOTA_EXCEEDED",
-    "INVALID_API_KEY",
     "BAD_REQUEST_BODY",
     "MISSING_AUTHENTICATION_TOKEN",
   ])
@@ -458,7 +453,7 @@ resource "aws_api_gateway_gateway_response" "cors" {
 
   response_parameters = {
     "gatewayresponse.header.Access-Control-Allow-Origin"  = "'*'"
-    "gatewayresponse.header.Access-Control-Allow-Headers" = "'Content-Type,X-Api-Key,Authorization'"
+    "gatewayresponse.header.Access-Control-Allow-Headers" = "'Content-Type,Authorization'"
     "gatewayresponse.header.Access-Control-Allow-Methods" = "'POST,OPTIONS'"
   }
 }
@@ -468,7 +463,7 @@ resource "aws_api_gateway_deployment" "this" {
 
   # API Gateway snapshots the API at deploy time, so every change to the method
   # contract must force a new deployment. Hashing the ids alone is not enough:
-  # flipping api_key_required or editing the model keeps the same id.
+  # editing the model keeps the same id.
   triggers = {
     redeployment = sha1(jsonencode({
       resources = [
@@ -490,6 +485,8 @@ resource "aws_api_gateway_deployment" "this" {
         [for m in aws_api_gateway_method.route_post : m.id],
         [for m in aws_api_gateway_method.route_options : m.id]
       )
+      route_method_auth     = [for m in aws_api_gateway_method.route_post : "${m.id}:${m.api_key_required}"]
+      post_api_key_required = aws_api_gateway_method.post.api_key_required
       route_integrations = concat(
         [for i in aws_api_gateway_integration.route_post : i.id],
         [for i in aws_api_gateway_integration.route_options : i.id]
@@ -497,8 +494,7 @@ resource "aws_api_gateway_deployment" "this" {
       gateway_responses = sort([
         for r in aws_api_gateway_gateway_response.cors : r.id
       ])
-      api_key_required = aws_api_gateway_method.post.api_key_required
-      model_schema     = aws_api_gateway_model.save_products_request.schema
+      model_schema = aws_api_gateway_model.save_products_request.schema
     }))
   }
 
@@ -539,7 +535,6 @@ resource "aws_api_gateway_stage" "this" {
         responseLength     = "$context.responseLength"
         responseLatency    = "$context.responseLatency"
         integrationLatency = "$context.integrationLatency"
-        apiKeyId           = "$context.identity.apiKeyId"
         errorMessage       = "$context.error.message"
       })
     }
@@ -551,56 +546,34 @@ resource "aws_api_gateway_stage" "this" {
   ]
 }
 
-resource "aws_api_gateway_method_settings" "submit_enquiry" {
+resource "aws_api_gateway_method_settings" "routes" {
+  for_each = local.routes
+
   rest_api_id = aws_api_gateway_rest_api.this.id
   stage_name  = aws_api_gateway_stage.this.stage_name
-  method_path = "api/submit-enquiry/POST"
+  method_path = "api/${each.key}/POST"
 
   settings {
     metrics_enabled        = true
     logging_level          = "INFO"
-    throttling_rate_limit  = var.public_rate_limit
-    throttling_burst_limit = var.public_burst_limit
+    throttling_rate_limit  = each.value.public ? var.public_rate_limit : var.rate_limit
+    throttling_burst_limit = each.value.public ? var.public_burst_limit : var.burst_limit
   }
 
   depends_on = [aws_api_gateway_stage.this]
 }
 
-# ---------------------------------------------------------------------------
-# Rate limiting — usage plan + API key
-# ---------------------------------------------------------------------------
-resource "aws_api_gateway_api_key" "this" {
-  name    = "${var.function_name}-key"
-  enabled = true
-  tags    = var.tags
-}
+resource "aws_api_gateway_method_settings" "legacy_save_products" {
+  rest_api_id = aws_api_gateway_rest_api.this.id
+  stage_name  = aws_api_gateway_stage.this.stage_name
+  method_path = "api/save-products/POST"
 
-resource "aws_api_gateway_usage_plan" "this" {
-  name        = "${var.function_name}-plan"
-  description = "Throttle and quota for the admin publish endpoint"
-  tags        = var.tags
-
-  api_stages {
-    api_id = aws_api_gateway_rest_api.this.id
-    stage  = aws_api_gateway_stage.this.stage_name
+  settings {
+    metrics_enabled        = true
+    logging_level          = "INFO"
+    throttling_rate_limit  = var.rate_limit
+    throttling_burst_limit = var.burst_limit
   }
 
-  throttle_settings {
-    burst_limit = var.burst_limit
-    rate_limit  = var.rate_limit
-  }
-
-  dynamic "quota_settings" {
-    for_each = var.monthly_quota > 0 ? [1] : []
-    content {
-      limit  = var.monthly_quota
-      period = "MONTH"
-    }
-  }
-}
-
-resource "aws_api_gateway_usage_plan_key" "this" {
-  key_id        = aws_api_gateway_api_key.this.id
-  key_type      = "API_KEY"
-  usage_plan_id = aws_api_gateway_usage_plan.this.id
+  depends_on = [aws_api_gateway_stage.this]
 }

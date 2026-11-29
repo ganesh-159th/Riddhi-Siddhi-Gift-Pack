@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node scripts/generate-images.mjs && vite build && node scripts/generate-seo.mjs",
+    "verify:build": "node scripts/verify-build-env.mjs",
     "preview": "vite preview",
     "images": "node scripts/generate-images.mjs",
     "build:lambda": "node scripts/build-lambda.mjs",

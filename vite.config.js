@@ -33,8 +33,7 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./tests/setup.js"],
     env: {
-      VITE_AWS_API_URL: "https://api.example.test",
-      VITE_AWS_API_KEY: "test-api-key",
+      VITE_AWS_API_URL: process.env.VITE_AWS_API_URL ?? "https://api.example.test",
     },
     coverage: {
       provider: "v8",

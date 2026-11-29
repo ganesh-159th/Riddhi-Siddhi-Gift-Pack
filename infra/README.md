@@ -106,7 +106,6 @@ GITHUB_TOKEN=ghp_... JWT_SECRET=... ADMIN_TOKEN=... ../../scripts/set-secrets.sh
 
 # 4. Wire the frontend (GitHub repo settings)
 #    Variable AWS_API_URL = terraform output -raw aws_api_url
-#    Secret   AWS_API_KEY = terraform output -raw aws_api_key
 ```
 
 Set `admin_api_origin` and `public_api_origin` in `terraform.tfvars` to the origin
@@ -146,15 +145,16 @@ ADMIN_API_ORIGIN=https://<api-id>.execute-api.ap-south-1.amazonaws.com \
 optional `@img/sharp-*-linux-x64` packages into the zip, because Lambda cannot run esbuild's
 bundled darwin binaries. Run the build on the Ubuntu CI image.
 
-The deploy workflow passes those into the build as `VITE_AWS_API_URL` /
-`VITE_AWS_API_KEY` and fails the build when `AWS_API_URL` is missing. Contact
+The deploy workflow passes `VITE_AWS_API_URL` into the build and fails when
+`AWS_API_URL` is missing or malformed. No API key is exposed to the browser:
+admin access is enforced by the signed session inside the Lambda. Contact
 submissions are stored under `enquiries/` in `module.enquiries_storage` (a private bucket
 with no CloudFront origin); existing Netlify Forms exports can be imported with
 `ENQUIRIES_BUCKET=<bucket> npm run import:enquiries -- <export.csv>`.
 
 Cost: Lambda and CloudWatch stay in the free tier at publish volumes. API
 Gateway REST is free for the first 1M calls/month for 12 months, then $3.50/M.
-The usage plan (5 req/s, 10 burst, 5000/month quota) needs no WAF. SSM standard
+Stage method throttling (5 req/s, 10 burst) needs no WAF. SSM standard
 parameters are free. The observability stack (dashboards, alarms, log delivery)
 also stays in the free tier; only the optional synthetic canary is billed
 (~USD 0.9/month on the default hourly schedule). Deliberate choices that keep the bill at ~$0: no VPC (a NAT

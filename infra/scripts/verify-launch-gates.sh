@@ -117,12 +117,8 @@ login_code="000"
 admin_html=$(curl -fsS "$SITE_URL/admin.html" 2>/dev/null || true)
 admin_js=$(printf '%s' "$admin_html" | grep -oE 'src="[^"]+\.js"' | head -1 | cut -d'"' -f2 || true)
 if [[ -n "$admin_js" ]] && curl -fsS "$SITE_URL/$admin_js" 2>/dev/null | grep -qi 'admin password'; then
-  probe_args=(-s -o /dev/null -w '%{http_code}' -X POST "$API_BASE/api/admin-login"
-    -H 'Content-Type: application/json' -d '{"password":"__launch_gate_probe__"}')
-  if [[ -n "${AWS_API_KEY:-}" ]]; then
-    probe_args+=(-H "x-api-key: ${AWS_API_KEY}")
-  fi
-  login_code=$(curl "${probe_args[@]}" 2>/dev/null || true)
+  login_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$API_BASE/api/admin-login"
+    -H 'Content-Type: application/json' -d '{"password":"__launch_gate_probe__"}' 2>/dev/null || true)
 fi
 if [[ "$login_code" != "000" && "$login_code" != "200" ]]; then
   record "Admin panel requires login" PASS "admin UI gated, invalid login rejected with HTTP ${login_code} (${EVIDENCE_URL})"

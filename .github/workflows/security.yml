@@ -22,6 +22,7 @@ concurrency:
 
 env:
   NODE_VERSION: "22"
+  VITE_AWS_API_URL: ${{ vars.AWS_API_URL }}
 
 jobs:
   snyk-static:
@@ -108,8 +109,23 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify AWS API configuration
+        run: |
+          set -euo pipefail
+          if [[ -z "${VITE_AWS_API_URL:-}" ]]; then
+            echo "::error::AWS_API_URL repository variable is required (terraform output -raw aws_api_url)." >&2
+            exit 1
+          fi
+          if [[ "${VITE_AWS_API_URL}" == */api || "${VITE_AWS_API_URL}" == */api/ ]]; then
+            echo "::error::AWS_API_URL must be the stage base URL without the /api suffix." >&2
+            exit 1
+          fi
+
       - name: Production build
         run: npm run build
+
+      - name: Verify AWS endpoint in build artifacts
+        run: npm run verify:build
 
       - name: Serve built site for the scan
         # Scan the site built from THIS commit, not the already-deployed main:

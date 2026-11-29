@@ -86,20 +86,14 @@ variable "reserved_concurrency" {
 
 variable "rate_limit" {
   type        = number
-  description = "Sustained requests/second allowed by the usage plan."
+  description = "Sustained requests/second allowed on admin routes."
   default     = 5
 }
 
 variable "burst_limit" {
   type        = number
-  description = "Burst requests/second allowed by the usage plan."
+  description = "Burst requests/second allowed on admin routes."
   default     = 10
-}
-
-variable "monthly_quota" {
-  type        = number
-  description = "Requests allowed per calendar month by the usage plan (0 disables the quota)."
-  default     = 5000
 }
 
 variable "public_rate_limit" {

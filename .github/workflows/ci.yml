@@ -20,6 +20,7 @@ concurrency:
 
 env:
   NODE_VERSION: "22"
+  VITE_AWS_API_URL: ${{ vars.AWS_API_URL }}
 
 jobs:
   quality:
@@ -39,6 +40,22 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify AWS API configuration
+        run: |
+          set -euo pipefail
+          if [[ -z "${VITE_AWS_API_URL:-}" ]]; then
+            echo "::error::AWS_API_URL repository variable is required (terraform output -raw aws_api_url)." >&2
+            exit 1
+          fi
+          if [[ ! "${VITE_AWS_API_URL}" == https://* ]]; then
+            echo "::error::AWS_API_URL must be an HTTPS API Gateway stage URL." >&2
+            exit 1
+          fi
+          if [[ "${VITE_AWS_API_URL}" == */api || "${VITE_AWS_API_URL}" == */api/ ]]; then
+            echo "::error::AWS_API_URL must be the stage base URL without the /api suffix." >&2
+            exit 1
+          fi
+
       - name: Lint
         run: npm run lint
 
@@ -49,6 +66,9 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+      - name: Verify AWS endpoint in build artifacts
+        run: npm run verify:build
 
       - name: Guard — pipeline must never modify UI source
         # The build is deterministic and read-only. If it mutates tracked source
@@ -301,8 +321,27 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
+      - name: Verify AWS API configuration
+        run: |
+          set -euo pipefail
+          if [[ -z "${VITE_AWS_API_URL:-}" ]]; then
+            echo "::error::AWS_API_URL repository variable is required (terraform output -raw aws_api_url)." >&2
+            exit 1
+          fi
+          if [[ ! "${VITE_AWS_API_URL}" == https://* ]]; then
+            echo "::error::AWS_API_URL must be an HTTPS API Gateway stage URL." >&2
+            exit 1
+          fi
+          if [[ "${VITE_AWS_API_URL}" == */api || "${VITE_AWS_API_URL}" == */api/ ]]; then
+            echo "::error::AWS_API_URL must be the stage base URL without the /api suffix." >&2
+            exit 1
+          fi
+
       - name: Production build
         run: npm run build
+
+      - name: Verify AWS endpoint in build artifacts
+        run: npm run verify:build
 
       - name: Run E2E journeys
         run: npm run test:e2e
@@ -337,8 +376,27 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
+      - name: Verify AWS API configuration
+        run: |
+          set -euo pipefail
+          if [[ -z "${VITE_AWS_API_URL:-}" ]]; then
+            echo "::error::AWS_API_URL repository variable is required (terraform output -raw aws_api_url)." >&2
+            exit 1
+          fi
+          if [[ ! "${VITE_AWS_API_URL}" == https://* ]]; then
+            echo "::error::AWS_API_URL must be an HTTPS API Gateway stage URL." >&2
+            exit 1
+          fi
+          if [[ "${VITE_AWS_API_URL}" == */api || "${VITE_AWS_API_URL}" == */api/ ]]; then
+            echo "::error::AWS_API_URL must be the stage base URL without the /api suffix." >&2
+            exit 1
+          fi
+
       - name: Production build
         run: npm run build
+
+      - name: Verify AWS endpoint in build artifacts
+        run: npm run verify:build
 
       - name: Check baselines are committed
         id: baselines

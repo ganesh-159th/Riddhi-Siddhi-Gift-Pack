@@ -25,9 +25,7 @@ const json = (status, message, extra = {}) =>
       "Content-Type": "application/json",
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "POST, OPTIONS",
-      // X-Api-Key: the AWS API Gateway front door requires an API key, so the
-      // browser preflight must allow that header through.
-      "Access-Control-Allow-Headers": "Content-Type, X-Api-Key, Authorization",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
     },
   });
 
