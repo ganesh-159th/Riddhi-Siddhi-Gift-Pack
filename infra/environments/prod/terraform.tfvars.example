@@ -18,4 +18,6 @@ monthly_budget_usd     = 1
 # csp_report_uri       = "https://<api-id>.execute-api.ap-south-1.amazonaws.com/prod/api/csp-report"
 # Origin only (no /prod path) of `terraform output -raw aws_api_url` (issue #127).
 admin_api_origin       = "https://<api-id>.execute-api.ap-south-1.amazonaws.com"
+# Contact form uses the same API Gateway origin (issue #156).
+public_api_origin      = "https://<api-id>.execute-api.ap-south-1.amazonaws.com"
 region                 = "ap-south-1"

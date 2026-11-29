@@ -143,3 +143,12 @@ variable "admin_api_origin" {
     error_message = "admin_api_origin must be an HTTPS origin such as https://<api-id>.execute-api.ap-south-1.amazonaws.com, with no path or trailing slash."
   }
 }
+
+variable "public_api_origin" {
+  type        = string
+  description = "Exact HTTPS origin of the API Gateway invoke URL used by the public contact CSP (issue #156). Set from terraform output -raw aws_api_url, without the stage path."
+  validation {
+    condition     = can(regex("^https://[A-Za-z0-9.-]+$", var.public_api_origin))
+    error_message = "public_api_origin must be an HTTPS origin such as https://<api-id>.execute-api.ap-south-1.amazonaws.com, with no path or trailing slash."
+  }
+}

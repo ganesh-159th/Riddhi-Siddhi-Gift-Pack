@@ -27,6 +27,7 @@ API_BASE="${AWS_API_URL:-${ADMIN_API_ORIGIN:-}/prod}"
 API_BASE="${API_BASE%/}"
 ADMIN_API_ORIGIN="${ADMIN_API_ORIGIN:-${API_BASE%/prod}}"
 ADMIN_API_ORIGIN="${ADMIN_API_ORIGIN%/prod}"
+PUBLIC_API_ORIGIN="${PUBLIC_API_ORIGIN:-$ADMIN_API_ORIGIN}"
 
 if [[ -n "${GITHUB_SERVER_URL:-}" && -n "${GITHUB_REPOSITORY:-}" && -n "${GITHUB_RUN_ID:-}" ]]; then
   EVIDENCE_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
@@ -70,7 +71,8 @@ if command -v aws >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1
 fi
 
 headers_ok=0
-if ADMIN_API_ORIGIN="$ADMIN_API_ORIGIN" SITE_BUCKET="$SITE_BUCKET" AWS_REGION="$REGION" \
+if ADMIN_API_ORIGIN="$ADMIN_API_ORIGIN" PUBLIC_API_ORIGIN="$PUBLIC_API_ORIGIN" \
+  SITE_BUCKET="$SITE_BUCKET" AWS_REGION="$REGION" \
   run_logged live-headers "$ROOT/provision/cloudformation/verify-live-headers.sh"; then
   headers_ok=1
 fi
@@ -90,7 +92,7 @@ else
 fi
 
 if [[ "$headers_ok" == 1 ]]; then
-  record "Security headers + CSP" PASS "all live headers and exact admin connect-src pass (${EVIDENCE_URL})"
+  record "Security headers + CSP" PASS "all live headers and exact public/admin connect-src pass (${EVIDENCE_URL})"
 else
   record "Security headers + CSP" FAIL "verify-live-headers.sh failed (${EVIDENCE_URL})"
 fi
