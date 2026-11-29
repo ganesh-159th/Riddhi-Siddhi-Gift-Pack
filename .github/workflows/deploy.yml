@@ -28,11 +28,8 @@ jobs:
     env:
       SITE_URL: ${{ vars.SITE_URL }}
       # Every backend route (admin + contact) lives on this AWS API (issue #130).
-      # The API key is baked into the public bundle by design: API Gateway uses
-      # it for throttling/identification, while access control remains the JWT
-      # admin session verified inside the Lambda.
+      # Only the public base URL is injected; no API key is shipped to browsers.
       VITE_AWS_API_URL: ${{ vars.AWS_API_URL }}
-      VITE_AWS_API_KEY: ${{ secrets.AWS_API_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,6 +49,10 @@ jobs:
             echo "AWS_API_URL repository variable is required (terraform output -raw aws_api_url)." >&2
             exit 1
           fi
+          if [[ ! "${VITE_AWS_API_URL}" == https://* ]]; then
+            echo "AWS_API_URL must be an HTTPS API Gateway stage URL." >&2
+            exit 1
+          fi
           if [[ "${VITE_AWS_API_URL}" == */api || "${VITE_AWS_API_URL}" == */api/ ]]; then
             echo "AWS_API_URL must be the API Gateway stage base URL without the /api suffix." >&2
             exit 1
@@ -59,6 +60,9 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Verify AWS endpoint in build artifacts
+        run: npm run verify:build
 
       - name: Verify generated SEO artifacts
         run: |

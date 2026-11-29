@@ -87,7 +87,7 @@ describe("Lambda save-products wrapper", () => {
 
     expect(res.statusCode).toBe(200);
     // Headers normalises names to lowercase; HTTP treats them case-insensitively.
-    expect(res.headers["access-control-allow-headers"]).toContain("X-Api-Key");
+    expect(res.headers["access-control-allow-headers"]).toContain("Authorization");
     expect(JSON.parse(res.body).ok).toBe(true);
   });
 

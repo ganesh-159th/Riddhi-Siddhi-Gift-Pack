@@ -13,12 +13,6 @@ output "csp_report_url" {
   description = "Optional CSP report-uri endpoint; pass to static-site csp_report_uri when enabled."
 }
 
-output "api_key" {
-  value       = aws_api_gateway_api_key.this.value
-  description = "Set this as the AWS_API_KEY GitHub secret (frontend VITE_AWS_API_KEY)."
-  sensitive   = true
-}
-
 output "api_id" {
   value       = aws_api_gateway_rest_api.this.id
   description = "REST API id."

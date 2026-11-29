@@ -255,7 +255,7 @@ snapshots and ~30 Lambda invocations/PUTs — still free tier. See
   (`POST /api/save-products`, issue #4): Lambda stays in the free tier and API Gateway REST
   is free for the first 1M calls/month for 12 months, then $3.50/M — negligible at
   admin-publish volumes. It is deliberately **not** put in a VPC (a NAT Gateway is
-  ~$32/month) and not protected by WAF (usage plans give the throttling for free).
+  ~$32/month) and not protected by WAF (stage method throttling is free).
   CloudFront Functions (used for the `Permissions-Policy` header) *are* free and stay well
   inside the 2M invocations/month allowance.
 - **CloudFront `PriceClass_300`** — the distribution is on `PriceClass_200`, which excludes
@@ -455,9 +455,8 @@ Product photos no longer live in the GitHub repo. The admin panel uploads them s
 | Name                 | Value                                        |
 | -------------------- | -------------------------------------------- |
 | `VITE_AWS_API_URL`   | `terraform -chdir=infra/environments/prod output -raw aws_api_url` |
-| `VITE_AWS_API_KEY`   | `terraform -chdir=infra/environments/prod output -raw aws_api_key` |
 
-The key is public by design (usage-plan identification); access control is the signed session.
+No API key is shipped to the browser. Access control is the signed admin session verified in the Lambda.
 
 **S3 bucket CORS** — because the browser PUTs directly to S3, add CORS to the bucket (Permissions →
 CORS):
@@ -519,8 +518,8 @@ The migration launch gate is complete: production no longer depends on Netlify.
   dedicated private bucket that CloudFront cannot reach. The hidden Netlify Forms registration
   and `form-name` fields were removed.
 - **Long-lived AWS keys are gone**: presigning and image processing use the Lambda's temporary
-  IAM role credentials. Legacy product images were removed from `public/images/*` (the OG cover
-  stays). `products.json` was never on Netlify.
+  IAM role credentials, and no API key is embedded in the browser bundle. Legacy product images
+  were removed from `public/images/*` (the OG cover stays). `products.json` was never on Netlify.
 - **No redirects were lost**: `netlify.toml` only defined headers (now mirrored in CloudFront
   policies) and the `*.netlify.app` origin only hosted API endpoints.
 

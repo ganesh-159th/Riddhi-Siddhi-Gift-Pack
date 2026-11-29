@@ -190,6 +190,6 @@ describe("admin API routing", () => {
 
     const preflight = await handler({ ...event("/api/admin-login", {}), httpMethod: "OPTIONS" });
     expect(preflight.statusCode).toBe(200);
-    expect(preflight.headers["access-control-allow-headers"]).toContain("X-Api-Key");
+    expect(preflight.headers["access-control-allow-headers"]).toContain("Authorization");
   });
 });

@@ -8,7 +8,7 @@ const uploadUrl = `${s3Origin}/products/csp-e2e.jpg`;
 
 const corsHeaders = {
   "access-control-allow-origin": "*",
-  "access-control-allow-headers": "content-type,x-api-key",
+  "access-control-allow-headers": "content-type,authorization",
   "access-control-allow-methods": "POST,PUT,OPTIONS",
 };
 

@@ -34,11 +34,9 @@ const LS_UPLOADS_KEY = "rsp_uploads_v1";
 const SESSION_STORAGE_NAME = "rsp_admin_session";
 
 // Every admin function runs on AWS (Lambda + API Gateway, issue #130).
-// VITE_AWS_API_URL is the /api base URL injected at build time; the key only
-// identifies the request to the usage plan — access control is the signed
-// admin session verified inside the Lambda.
+// VITE_AWS_API_URL is the /api base URL injected at build time; access control
+// is the signed admin session verified inside the Lambda.
 const AWS_API_URL = (import.meta.env.VITE_AWS_API_URL || "").replace(/\/+$/, "");
-const AWS_API_KEY = import.meta.env.VITE_AWS_API_KEY || "";
 const endpointUrl = (name) => `${AWS_API_URL}/api/${name}`;
 
 // Load the (largest) admin panel screen — the product form — only when the
@@ -402,7 +400,6 @@ export default function AdminApp() {
   // ---- publish: upload new photos to S3, then save products to GitHub ----
   const post = (name, body) => {
     const headers = { "Content-Type": "application/json" };
-    if (AWS_API_KEY) headers["x-api-key"] = AWS_API_KEY;
     return fetch(endpointUrl(name), {
       method: "POST",
       headers,

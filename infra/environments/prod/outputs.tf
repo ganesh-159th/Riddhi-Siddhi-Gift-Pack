@@ -71,18 +71,6 @@ output "save_products_api_url" {
   description = "Full publish endpoint, kept for direct API checks."
 }
 
-output "aws_api_key" {
-  value       = module.save_products_api.api_key
-  description = "Set this as the AWS_API_KEY GitHub secret (frontend VITE_AWS_API_KEY)."
-  sensitive   = true
-}
-
-output "save_products_api_key" {
-  value       = module.save_products_api.api_key
-  description = "Legacy alias of aws_api_key."
-  sensitive   = true
-}
-
 output "save_products_function_name" {
   value       = module.save_products_api.function_name
   description = "Lambda function name."

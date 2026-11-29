@@ -7,6 +7,8 @@ import { test, expect } from "@playwright/test";
 const DESKTOP = { width: 1280, height: 800 };
 const MOBILE = { width: 390, height: 844 };
 const MAP_EMBED = "**://www.google.com/maps**";
+const AWS_API_URL = (process.env.VITE_AWS_API_URL || "").trim().replace(/\/+$/, "");
+const SUBMIT_ENQUIRY_URL = `${AWS_API_URL}/api/submit-enquiry`;
 
 const prepare = async (page, viewport = DESKTOP) => {
   await page.route(MAP_EMBED, (route) => route.abort());
@@ -140,14 +142,21 @@ test.describe("contact form", () => {
   });
 
   test("submits a valid enquiry and hands off to WhatsApp", async ({ page }) => {
+    expect(AWS_API_URL, "Set VITE_AWS_API_URL before running E2E tests.").toBeTruthy();
     await prepare(page);
-    await page.route("**/api/submit-enquiry", (route) =>
-      route.fulfill({
+    const requested = [];
+    await page.route("**/api/submit-enquiry", (route) => {
+      requested.push(route.request().url());
+      return route.abort();
+    });
+    await page.route(SUBMIT_ENQUIRY_URL, (route) => {
+      requested.push(route.request().url());
+      return route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ ok: true }),
-      })
-    );
+      });
+    });
 
     await fillForm(page, {
       name: "Rahul Jewellers",
@@ -157,6 +166,7 @@ test.describe("contact form", () => {
     await page.getByRole("button", { name: /send enquiry/i }).click();
 
     await expect(page.getByRole("status")).toContainText("Enquiry sent!");
+    expect(requested).toEqual([SUBMIT_ENQUIRY_URL]);
     const opened = await page.evaluate(() => window.__opened);
     expect(opened).toHaveLength(1);
     expect(opened[0]).toContain("https://wa.me/919346797060");

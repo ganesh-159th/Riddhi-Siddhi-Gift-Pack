@@ -170,7 +170,7 @@ data "aws_iam_policy_document" "terraform" {
     }
   }
 
-  # REST API, resources, methods, integrations, stage, usage plan, API key and
+  # REST API, resources, methods, integrations, stage, method settings and
   # gateway responses. API Gateway uses path-style ARNs with no account id.
   statement {
     sid       = "SaveProductsApiGateway"

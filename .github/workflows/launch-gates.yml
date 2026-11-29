@@ -47,7 +47,6 @@ jobs:
         continue-on-error: true
         env:
           AWS_API_URL: ${{ vars.AWS_API_URL }}
-          AWS_API_KEY: ${{ secrets.AWS_API_KEY }}
           SITE_URL: ${{ vars.SITE_URL }}
           S3_BUCKET: ${{ vars.S3_BUCKET }}
           CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
