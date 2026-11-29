@@ -17,6 +17,14 @@ const event = (path, body, headers = {}) => ({
 
 const result = (res) => ({ status: res.statusCode, body: JSON.parse(res.body || "{}") });
 
+const enquiry = (overrides = {}) => ({
+  name: "Rahul Jewellers",
+  phone: "+91 98765 43210",
+  message: "Need 500 boxes",
+  tf_fill_ms: 5000,
+  ...overrides,
+});
+
 beforeEach(() => {
   process.env.GITHUB_REPO = REPO;
   process.env.GITHUB_TOKEN = "gh-token";
@@ -102,6 +110,78 @@ describe("admin API routing", () => {
     expect(res.status).toBe(200);
     expect(res.body.honeypot).toBe(true);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  test("silently accepts submissions completed in under three seconds", async () => {
+    const send = vi.spyOn(S3Client.prototype, "send").mockResolvedValue({});
+    for (const tf_fill_ms of [0, 2999, "instant"]) {
+      const res = result(
+        await handler(event("/api/submit-enquiry", enquiry({ tf_fill_ms })))
+      );
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ ok: true, honeypot: true });
+    }
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [
+      "a URL in the name",
+      { name: "https://spam.example.com" },
+      "Please enter a valid business or contact name.",
+    ],
+    [
+      "spam keywords in the name",
+      { name: "Viagra Jewellers" },
+      "Please enter a valid business or contact name.",
+    ],
+    [
+      "garbage characters in the name",
+      { name: "Rahul@@@" },
+      "Please enter a valid business or contact name.",
+    ],
+    [
+      "spam keywords in the message",
+      { message: "Need boxes, buy now" },
+      "Your message looks like spam. Please rephrase and try again.",
+    ],
+    [
+      "garbage characters in the message",
+      { message: "Need boxes $$$" },
+      "Your message looks like spam. Please rephrase and try again.",
+    ],
+  ])("rejects %s", async (_case, overrides, error) => {
+    const send = vi.spyOn(S3Client.prototype, "send").mockResolvedValue({});
+    const res = result(
+      await handler(event("/api/submit-enquiry", enquiry(overrides)))
+    );
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ ok: false, error });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["x-forwarded-for", "203.0.113.10, 70.41.3.18"],
+    ["cf-connecting-ip", "198.51.100.20"],
+  ])("returns 429 on the sixth request from one %s IP", async (header, value) => {
+    const send = vi.spyOn(S3Client.prototype, "send").mockResolvedValue({});
+    const statuses = [];
+
+    for (let i = 0; i < 6; i += 1) {
+      const res = result(
+        await handler(event("/api/submit-enquiry", enquiry(), { [header]: value }))
+      );
+      statuses.push(res.status);
+      if (i === 5) {
+        expect(res.body).toEqual({
+          ok: false,
+          error: "Too many submissions. Please wait a moment and try again.",
+        });
+      }
+    }
+
+    expect(statuses).toEqual([200, 200, 200, 200, 200, 429]);
+    expect(send).toHaveBeenCalledTimes(5);
   });
 
   test("returns 404 for an unknown route and accepts preflight", async () => {
