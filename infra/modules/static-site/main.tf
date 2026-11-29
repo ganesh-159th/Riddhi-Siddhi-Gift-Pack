@@ -198,7 +198,7 @@ locals {
     "style-src 'self' 'sha256-caYMD6dyE/5B5P/vNbWFURYhm+9XrU5Ece7ivqHL3IU=' https://fonts.googleapis.com;",
     "font-src 'self' https://fonts.gstatic.com data:;",
     "img-src 'self' data: blob: https:;",
-    "connect-src 'self' https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com https://connect.facebook.net https://www.facebook.com https://*.s3.ap-south-1.amazonaws.com https://*.execute-api.ap-south-1.amazonaws.com;",
+    "connect-src 'self' https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com https://connect.facebook.net https://www.facebook.com https://*.s3.ap-south-1.amazonaws.com ${var.public_api_origin};",
     "frame-src 'self' https://www.google.com https://maps.google.com;",
     "worker-src 'self' blob:;",
     "manifest-src 'self';",

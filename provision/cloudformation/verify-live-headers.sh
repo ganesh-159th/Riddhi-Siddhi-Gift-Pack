@@ -9,18 +9,22 @@
 # Usage:
 #   ADMIN_API_ORIGIN=https://<api-id>.execute-api.ap-south-1.amazonaws.com ./verify-live-headers.sh
 #   ./verify-live-headers.sh --url https://example.com --api-origin https://<api-id>.execute-api.ap-south-1.amazonaws.com
+# PUBLIC_API_ORIGIN defaults to ADMIN_API_ORIGIN when the contact form and admin
+# panel share one API Gateway (as they do in production).
 
 set -uo pipefail
 
 URL="https://dd4hzdnwrj3px.cloudfront.net"
 REGION="${AWS_REGION:-ap-south-1}"
 ADMIN_API_ORIGIN="${ADMIN_API_ORIGIN:-}"
+PUBLIC_API_ORIGIN="${PUBLIC_API_ORIGIN:-}"
 SITE_BUCKET="${SITE_BUCKET:-riddhi-siddhi-gift-pack-prod}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --url) URL="$2"; shift 2 ;;
     --api-origin) ADMIN_API_ORIGIN="$2"; shift 2 ;;
+    --public-api-origin) PUBLIC_API_ORIGIN="$2"; shift 2 ;;
     --bucket) SITE_BUCKET="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -31,10 +35,13 @@ if [[ -z "$ADMIN_API_ORIGIN" ]]; then
   echo "ADMIN_API_ORIGIN is required (--api-origin or environment variable)" >&2
   exit 2
 fi
-if [[ ! "$ADMIN_API_ORIGIN" =~ ^https://[A-Za-z0-9.-]+$ ]]; then
-  echo "ADMIN_API_ORIGIN must be an HTTPS origin with no path or trailing slash" >&2
-  exit 2
-fi
+PUBLIC_API_ORIGIN="${PUBLIC_API_ORIGIN:-$ADMIN_API_ORIGIN}"
+for origin in "$ADMIN_API_ORIGIN" "$PUBLIC_API_ORIGIN"; do
+  if [[ ! "$origin" =~ ^https://[A-Za-z0-9.-]+$ ]]; then
+    echo "API origins must be HTTPS origins with no path or trailing slash" >&2
+    exit 2
+  fi
+done
 pass=0
 fail=0
 
@@ -64,6 +71,25 @@ check_status() { # check_status <path> <expected>
     pass=$((pass + 1))
   else
     printf '  FAIL  %-14s HTTP %s (want %s)\n' "$path" "$got" "$want"
+    fail=$((fail + 1))
+  fi
+}
+
+check_public_connect_src() {
+  local header directive expected
+  header="$(header_value "/" "Content-Security-Policy")"
+  directive="${header#*connect-src }"
+  directive="${directive%%;*}"
+  expected="'self' https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com https://connect.facebook.net https://www.facebook.com https://*.s3.ap-south-1.amazonaws.com ${PUBLIC_API_ORIGIN}"
+  if [[ "$directive" == "$expected" ]]; then
+    printf '  PASS  %-14s %-26s %s\n' "/" "connect-src" "$directive"
+    pass=$((pass + 1))
+  else
+    printf '  FAIL  %-14s %-26s got=%q want=%q\n' "/" "connect-src" "$directive" "$expected"
+    fail=$((fail + 1))
+  fi
+  if [[ "$directive" == *"https://*.execute-api."* ]]; then
+    printf '  FAIL  %-14s %-26s broad execute-api source in %q\n' "/" "connect-src" "$directive"
     fail=$((fail + 1))
   fi
 }
@@ -98,6 +124,7 @@ check_header "/"        "Permissions-Policy"     "camera=()"
 check_header "/"        "Strict-Transport-Security" "max-age=31536000"
 check_header "/"        "Content-Security-Policy" "default-src 'self'"
 check_header "/"        "Content-Security-Policy" "frame-ancestors 'none'"
+check_public_connect_src
 
 # netlify.toml [[headers]] for = "/admin.html" — separate cache behaviour.
 check_header "/admin.html" "X-Robots-Tag" "noindex"

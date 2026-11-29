@@ -51,6 +51,7 @@ module "static_site" {
   server_access_logs_bucket         = module.log_storage.bucket_name
   csp_report_uri                    = var.csp_report_uri
   admin_api_origin                  = var.admin_api_origin
+  public_api_origin                 = var.public_api_origin
   tags                              = local.tags
 
   # The log bucket policy must exist before S3 enables server access logging.

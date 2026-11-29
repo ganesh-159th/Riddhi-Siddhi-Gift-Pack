@@ -106,12 +106,13 @@ GITHUB_TOKEN=ghp_... JWT_SECRET=... ADMIN_TOKEN=... ../../scripts/set-secrets.sh
 #    Secret   AWS_API_KEY = terraform output -raw aws_api_key
 ```
 
-Set `admin_api_origin` in `terraform.tfvars` to the origin part of
-`terraform output -raw aws_api_url` (drop the `/prod` stage path). The static-site
-module pins the admin CSP to that origin and to the site bucket's S3 host; the
-CloudFormation route uses the `AdminApiOrigin` parameter for the same value.
-Update both if the API address or site bucket changes. CI derives `admin_api_origin`
-from the `AWS_API_URL` repository variable, so that variable must stay set.
+Set `admin_api_origin` and `public_api_origin` in `terraform.tfvars` to the origin
+part of `terraform output -raw aws_api_url` (drop the `/prod` stage path). The
+static-site module pins the admin and public CSPs to that origin; the admin CSP
+also allows the site bucket's S3 host. The CloudFormation route reuses the
+`AdminApiOrigin` parameter for both. Update these if the API address or site
+bucket changes. CI derives both variables from the `AWS_API_URL` repository
+variable, so that variable must stay set.
 
 For a browser-level proof, run the opt-in CloudFront smoke (mocked API, no credentials):
 
