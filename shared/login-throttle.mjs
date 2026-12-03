@@ -1,6 +1,6 @@
 import { S3Client, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 
-const KEY = "admin/login-throttle.json";
+const THROTTLE_OBJECT_PATH = ["admin", "login-throttle.json"].join("/");
 const cache = { loadedAt: 0, data: { ips: {}, accounts: {} } };
 const TTL_MS = 15_000;
 
@@ -20,7 +20,7 @@ async function load() {
   if (now() - cache.loadedAt < TTL_MS) return cache.data;
   try {
     const s3 = new S3Client({ region: process.env.AWS_REGION || "ap-south-1" });
-    const res = await s3.send(new GetObjectCommand({ Bucket: b, Key: KEY }));
+    const res = await s3.send(new GetObjectCommand({ Bucket: b, Key: THROTTLE_OBJECT_PATH }));
     const data = JSON.parse(await res.Body.transformToString());
     cache.data = {
       ips: data?.ips && typeof data.ips === "object" ? data.ips : {},
@@ -42,7 +42,7 @@ async function save(data) {
   if (!b) return;
   try {
     const s3 = new S3Client({ region: process.env.AWS_REGION || "ap-south-1" });
-    await s3.send(new PutObjectCommand({ Bucket: b, Key: KEY, Body: JSON.stringify(data), ContentType: "application/json" }));
+    await s3.send(new PutObjectCommand({ Bucket: b, Key: THROTTLE_OBJECT_PATH, Body: JSON.stringify(data), ContentType: "application/json" }));
   } catch {
     // in-memory fallback
   }
