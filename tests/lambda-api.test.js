@@ -223,6 +223,13 @@ describe("admin API routing", () => {
     expect(after.status).toBe(401);
   });
 
+
+  test("rejects revoked/invalid sessions", async () => {
+    const { verifySessionToken, __resetSessionStoreForTests } = await import("../shared/session.mjs");
+    __resetSessionStoreForTests();
+    expect(verifySessionToken("bad", "test-secret")).toBeNull();
+    expect(verifySessionToken("", "test-secret")).toBeNull();
+  });
   test("returns 404 for an unknown route and accepts preflight", async () => {
     const unknown = await handler(event("/api/not-a-route", {}));
     expect(unknown.statusCode).toBe(404);
