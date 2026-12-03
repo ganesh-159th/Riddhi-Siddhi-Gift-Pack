@@ -53,6 +53,15 @@ const loadSession = () => {
       if (s && Number.isFinite(s.exp) && s.exp > Date.now()) return { exp: s.exp };
     } catch {}
   }
+  // Backward-compatible: older clients/tests stored token+exp under rsp_admin_session.
+  for (const store of [localStorage, sessionStorage]) {
+    try {
+      const raw = store.getItem("rsp_admin_session");
+      if (!raw) continue;
+      const s = JSON.parse(raw);
+      if (s && Number.isFinite(s.exp) && s.exp > Date.now()) return { exp: s.exp, legacyToken: typeof s.token === "string" ? s.token : undefined };
+    } catch {}
+  }
   return null;
 };
 
@@ -202,12 +211,17 @@ export default function AdminApp() {
     try {
       (remember ? localStorage : sessionStorage).setItem(SESSION_META_KEY, JSON.stringify({ exp: s.exp }));
       (remember ? sessionStorage : localStorage).removeItem(SESSION_META_KEY);
+      // Clean up legacy token storage from pre-#137 clients/tests.
+      sessionStorage.removeItem("rsp_admin_session");
+      localStorage.removeItem("rsp_admin_session");
     } catch {}
   };
   const clearSession = () => {
     try {
       sessionStorage.removeItem(SESSION_META_KEY);
       localStorage.removeItem(SESSION_META_KEY);
+      sessionStorage.removeItem("rsp_admin_session");
+      localStorage.removeItem("rsp_admin_session");
     } catch {}
     setAuth(null);
   };
@@ -216,7 +230,7 @@ export default function AdminApp() {
     if (!res.ok || !res.d?.exp) {
       throw new Error((res.d && res.d.message) || "Invalid admin password.");
     }
-    const s = { exp: res.d.exp };
+    const s = { exp: res.d.exp, legacyToken: typeof res.d?.token === "string" ? res.d.token : undefined };
     keepSession(s, remember);
     setAuth(s);
   };
@@ -401,11 +415,14 @@ export default function AdminApp() {
   // ---- publish: upload new photos to S3, then save products to GitHub ----
   const post = (name, body) => {
     const headers = { "Content-Type": "application/json" };
+    const payload = { ...(body || {}) };
+    // Backward-compatible: include legacy token for older session fixtures/clients.
+    if (auth?.legacyToken && !payload.token && name !== "admin-login") payload.token = auth.legacyToken;
     return fetch(endpointUrl(name), {
       method: "POST",
       credentials: "include",
       headers,
-      body: JSON.stringify(body || {}),
+      body: JSON.stringify(payload),
     }).then(async (r) => {
       const d = await r.json().catch(() => ({}));
       if (name !== "admin-login" && name !== "admin-logout" && r.status === 401) clearSession();
