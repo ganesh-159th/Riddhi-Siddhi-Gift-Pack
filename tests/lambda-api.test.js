@@ -15,7 +15,7 @@ const event = (path, body, headers = {}) => ({
   requestContext: { requestId: "req-api" },
 });
 
-const result = (res) => ({ status: res.statusCode, body: JSON.parse(res.body || "{}") });
+const result = (res) => ({ status: res.statusCode, body: JSON.parse(res.body || "{}"), headers: res.headers || {}, multiValueHeaders: res.multiValueHeaders || {} });
 
 const enquiry = (overrides = {}) => ({
   name: "Rahul Jewellers",
@@ -25,14 +25,19 @@ const enquiry = (overrides = {}) => ({
   ...overrides,
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   process.env.GITHUB_REPO = REPO;
   process.env.GITHUB_TOKEN = "gh-token";
   process.env.JWT_SECRET = "test-secret";
   process.env.ADMIN_TOKEN = "admin-password";
   process.env.S3_BUCKET = "site-bucket";
   process.env.ENQUIRIES_BUCKET = "enquiries-bucket";
+  process.env.ADMIN_ALLOWED_ORIGINS = "https://example.test";
   delete process.env.SSM_PREFIX;
+  const { __resetSessionStoreForTests } = await import("../shared/session.mjs");
+  const { __resetLoginThrottleForTests } = await import("../shared/login-throttle.mjs");
+  __resetSessionStoreForTests();
+  __resetLoginThrottleForTests();
 });
 
 afterEach(() => {
@@ -45,7 +50,10 @@ describe("admin API routing", () => {
     const res = result(await handler(event("/api/admin-login", { password: "admin-password" })));
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
-    expect(res.body.token).toMatch(/^.+\..+$/);
+    expect(res.body.exp).toEqual(expect.any(Number));
+    const setCookie = (res.multiValueHeaders["Set-Cookie"] || res.multiValueHeaders["set-cookie"] || [res.headers["set-cookie"]]).join(";");
+    expect(setCookie).toContain("rsp_admin_session=");
+    expect(setCookie).toContain("HttpOnly");
   });
 
   test("rejects a bad password", async () => {
@@ -63,7 +71,7 @@ describe("admin API routing", () => {
     const token = signSession("test-secret", 1).token;
     const fetchMock = vi.fn(async () => new Response(JSON.stringify([]), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
-    const res = result(await handler(event("/api/history-products", { token, action: "list" })));
+    const res = result(await handler(event("/api/history-products", { action: "list" }, { cookie: `rsp_admin_session=${token}` })));
     expect(res.status).toBe(200);
     expect(res.body.revisions).toEqual([]);
     expect(fetchMock).toHaveBeenCalled();
@@ -184,12 +192,51 @@ describe("admin API routing", () => {
     expect(send).toHaveBeenCalledTimes(5);
   });
 
+  test("throttles repeated failed admin logins and locks out", async () => {
+    process.env.ADMIN_LOGIN_MAX_ATTEMPTS = "2";
+    process.env.ADMIN_LOGIN_LOCK_MS = "60000";
+    process.env.ADMIN_LOGIN_WINDOW_MS = "60000";
+    const first = result(await handler(event("/api/admin-login", { password: "wrong" }, { "x-forwarded-for": "1.2.3.4" })));
+    expect(first.status).toBe(401);
+    const second = result(await handler(event("/api/admin-login", { password: "wrong" }, { "x-forwarded-for": "1.2.3.4" })));
+    expect([401,429]).toContain(second.status);
+    const locked = result(await handler(event("/api/admin-login", { password: "wrong" }, { "x-forwarded-for": "1.2.3.4" })));
+    expect(locked.status).toBe(429);
+    expect(locked.body.ok).toBe(false);
+  });
+
+  test("revokes session on logout and rejects revoked cookie", async () => {
+    const login = result(await handler(event("/api/admin-login", { password: "admin-password" })));
+    const setCookie = (login.multiValueHeaders["Set-Cookie"] || []).join(";");
+    const token = /rsp_admin_session=([^;]+)/.exec(setCookie)?.[1];
+    expect(token).toBeTruthy();
+
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify([]), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const before = result(await handler(event("/api/history-products", { action: "list" }, { cookie: `rsp_admin_session=${token}` })));
+    expect(before.status).toBe(200);
+
+    const logout = result(await handler(event("/api/admin-logout", {}, { cookie: `rsp_admin_session=${token}` })));
+    expect(logout.status).toBe(200);
+
+    const after = result(await handler(event("/api/history-products", { action: "list" }, { cookie: `rsp_admin_session=${token}` })));
+    expect(after.status).toBe(401);
+  });
+
+
+  test("rejects revoked/invalid sessions", async () => {
+    const { verifySessionToken, __resetSessionStoreForTests } = await import("../shared/session.mjs");
+    __resetSessionStoreForTests();
+    expect(verifySessionToken("bad", "test-secret")).toBeNull();
+    expect(verifySessionToken("", "test-secret")).toBeNull();
+  });
   test("returns 404 for an unknown route and accepts preflight", async () => {
     const unknown = await handler(event("/api/not-a-route", {}));
     expect(unknown.statusCode).toBe(404);
 
     const preflight = await handler({ ...event("/api/admin-login", {}), httpMethod: "OPTIONS" });
-    expect(preflight.statusCode).toBe(200);
-    expect(preflight.headers["access-control-allow-headers"]).toContain("Authorization");
+    expect(preflight.statusCode).toBe(204);
+    expect(preflight.headers["access-control-allow-credentials"]).toBe("true");
+    expect(preflight.headers["access-control-allow-origin"]).toBe("https://example.test");
   });
 });

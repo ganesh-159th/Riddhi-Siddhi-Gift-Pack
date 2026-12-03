@@ -1,26 +1,19 @@
-// AWS Lambda entry point for the admin + contact API (issue #130).
-//
-// One Lambda serves every /api/* route; API Gateway maps each route to it with
-// an AWS_PROXY integration. The wrapper:
-//   1. loads secrets from SSM Parameter Store into process.env (cached per
-//      container, so no secret ever appears in Terraform state),
-//   2. translates API Gateway's (event, context) into the web Request each
-//      handler already understands,
-//   3. emits one structured JSON log line per invocation for CloudWatch.
-//
-// See infra/modules/save-products-api for the API Gateway contract.
+// AWS Lambda entry point for the admin + contact API (issue #130, #137).
 
 import { SSMClient, GetParametersCommand } from "@aws-sdk/client-ssm";
 import adminLogin from "../handlers/admin-login.mjs";
+import adminLogout from "../handlers/admin-logout.mjs";
 import historyProducts from "../handlers/history-products.mjs";
 import rollbackProducts from "../handlers/rollback-products.mjs";
 import presignImage from "../handlers/presign-image.mjs";
 import processImage from "../handlers/process-image.mjs";
 import saveProducts from "../handlers/save-products.mjs";
 import submitEnquiry from "../handlers/submit-enquiry.mjs";
+import { corsHeaders } from "../../shared/http.mjs";
 
 const ROUTES = new Map([
   ["/api/admin-login", adminLogin],
+  ["/api/admin-logout", adminLogout],
   ["/api/history-products", historyProducts],
   ["/api/rollback-products", rollbackProducts],
   ["/api/presign-image", presignImage],
@@ -38,35 +31,22 @@ const SECRET_NAMES = [
   "ADMIN_TOKEN",
 ];
 
-// Parameters are cached for a few minutes. This keeps the per-request cost at
-// zero on warm containers while still picking up a rotated secret without a
-// full redeploy.
 const SECRET_TTL_MS = 5 * 60_000;
 const PLACEHOLDER = "REPLACE_ME";
-
 const ssm = new SSMClient({});
-
 let loadedAt = 0;
 let loading = null;
 
 async function loadSecrets() {
-  // Local/dev runs set real env vars directly, so there is nothing to fetch.
   const prefix = process.env.SSM_PREFIX;
   if (!prefix) return;
-
   const names = SECRET_NAMES.map((name) => `${prefix}/${name}`);
-  const res = await ssm.send(
-    new GetParametersCommand({ Names: names, WithDecryption: true })
-  );
-
+  const res = await ssm.send(new GetParametersCommand({ Names: names, WithDecryption: true }));
   for (const param of res.Parameters || []) {
     const key = String(param.Name || "").split("/").pop();
     if (!SECRET_NAMES.includes(key)) continue;
-    // Until an operator fills the parameter, the value is the placeholder.
-    // Leave process.env unset so the handler reports a useful "missing" error.
     if (param.Value && param.Value !== PLACEHOLDER) process.env[key] = param.Value;
   }
-
   loadedAt = Date.now();
 }
 
@@ -76,50 +56,48 @@ async function ensureSecrets() {
   await loading;
 }
 
-// API Gateway (REST, proxy integration) -> web Request shape.
 function fromApiGateway(event) {
   const method = event.httpMethod || event.requestContext?.http?.method || "POST";
   const raw = event.body || "";
-  const text = event.isBase64Encoded
-    ? Buffer.from(raw, "base64").toString("utf8")
-    : raw;
-
+  const text = event.isBase64Encoded ? Buffer.from(raw, "base64").toString("utf8") : raw;
+  const headers = new Map();
+  for (const [key, value] of Object.entries(event.headers || {})) {
+    if (value !== undefined) headers.set(key.toLowerCase(), value);
+  }
+  for (const [key, values] of Object.entries(event.multiValueHeaders || {})) {
+    if (Array.isArray(values) && values.length) headers.set(key.toLowerCase(), values.join("; "));
+  }
   return {
     method,
-    headers: new Map(
-      Object.entries(event.headers || {}).map(([key, value]) => [key.toLowerCase(), value])
-    ),
-    json: async () => JSON.parse(text),
+    headers,
+    json: async () => JSON.parse(text || "{}"),
   };
 }
 
-// web Response -> API Gateway (REST, proxy integration) result.
-async function toApiGateway(res) {
+async function toApiGateway(req, res) {
   const headers = {};
+  const cookies = [];
   res.headers.forEach((value, key) => {
-    headers[key] = value;
+    if (key.toLowerCase() === "set-cookie") cookies.push(value);
+    else headers[key] = value;
   });
-  return {
+  const out = {
     statusCode: res.status,
     headers,
     body: await res.text(),
     isBase64Encoded: false,
   };
+  if (cookies.length) out.multiValueHeaders = { "Set-Cookie": cookies };
+  // ensure CORS on every response
+  const cors = corsHeaders(req);
+  for (const [k, v] of Object.entries(cors)) if (headers[k] === undefined && headers[k.toLowerCase()] === undefined) headers[k] = v;
+  return out;
 }
 
-const CORS_HEADERS = {
-  "Content-Type": "application/json",
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+const errorResult = (req, status, body) => {
+  const headers = corsHeaders(req);
+  return { statusCode: status, headers, body: JSON.stringify(body), isBase64Encoded: false };
 };
-
-const errorResult = (status, body) => ({
-  statusCode: status,
-  headers: CORS_HEADERS,
-  body: JSON.stringify(body),
-  isBase64Encoded: false,
-});
 
 function routeOf(event) {
   if (event.resource && ROUTES.has(event.resource)) return event.resource;
@@ -132,14 +110,13 @@ export const handler = async (event, context = {}) => {
   const startedAt = Date.now();
   const apiRequestId = event.requestContext?.requestId || null;
   const requestId = context.awsRequestId || apiRequestId;
-  // API Gateway's request ID is the one written to its access log, so keep
-  // both: CloudWatch Logs Insights can join the two streams on it.
   const correlationId = apiRequestId || requestId;
   const method = event.httpMethod || event.requestContext?.http?.method || "POST";
   const origin = event.headers?.origin || event.headers?.Origin || null;
   const isColdStart = !globalThis.__riddhiWarm;
   globalThis.__riddhiWarm = true;
   const route = routeOf(event);
+  const req = fromApiGateway(event);
 
   const log = (level, msg, extra = {}) =>
     console.log(
@@ -166,37 +143,29 @@ export const handler = async (event, context = {}) => {
       const raw = event.body || "";
       const body = event.isBase64Encoded ? Buffer.from(raw, "base64").toString("utf8") : raw;
       log("warn", "csp-report", { report: body.slice(0, 8000) });
-      result = {
-        statusCode: 204,
-        headers: CORS_HEADERS,
-        body: "",
-        isBase64Encoded: false,
-      };
+      result = { statusCode: 204, headers: corsHeaders(req), body: "", isBase64Encoded: false };
     } else {
       const routeHandler = ROUTES.get(route);
       if (!routeHandler) {
-        result = errorResult(404, { ok: false, message: "Unknown API route." });
+        result = errorResult(req, 404, { ok: false, message: "Unknown API route." });
       } else if (method === "OPTIONS") {
-        result = await toApiGateway(await routeHandler(fromApiGateway(event)));
+        result = await toApiGateway(req, await routeHandler(req));
       } else if (method === "POST") {
-        await ensureSecrets();
-        result = await toApiGateway(await routeHandler(fromApiGateway(event)));
+        if (route !== "/api/submit-enquiry") await ensureSecrets();
+        if (route === "/api/submit-enquiry") await ensureSecrets();
+        result = await toApiGateway(req, await routeHandler(req));
       } else {
-        result = errorResult(405, { ok: false, message: "Method not allowed." });
+        result = errorResult(req, 405, { ok: false, message: "Method not allowed." });
       }
     }
   } catch (err) {
-    log("error", "unhandled", {
-      error: err?.message || String(err),
-      stack: err?.stack || null,
-    });
-    result = errorResult(500, { ok: false, message: "Internal server error." });
+    log("error", "unhandled", { error: err?.message || String(err), stack: err?.stack || null });
+    result = errorResult(req, 500, { ok: false, message: "Internal server error." });
   }
 
   log(result.statusCode >= 500 ? "error" : "info", "request", {
     status: result.statusCode,
     durationMs: Date.now() - startedAt,
   });
-
   return result;
 };

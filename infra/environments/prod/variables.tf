@@ -152,3 +152,10 @@ variable "public_api_origin" {
     error_message = "public_api_origin must be an HTTPS origin such as https://<api-id>.execute-api.ap-south-1.amazonaws.com, with no path or trailing slash."
   }
 }
+
+
+variable "admin_allowed_origin" {
+  type        = string
+  description = "Allowed browser origin for admin CORS/cookie auth responses."
+  default     = "https://dd4hzdnwrj3px.cloudfront.net"
+}

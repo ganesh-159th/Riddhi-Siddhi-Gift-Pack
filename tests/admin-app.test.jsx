@@ -11,7 +11,7 @@ vi.mock("../src/admin/validate.js", async (importOriginal) => {
 });
 
 const LS_KEY = "rsp_products_v1";
-const SESSION_KEY = "rsp_admin_session";
+const SESSION_KEY = "rsp_admin_session_meta";
 
 const liveProduct = {
   id: "ring-box",
@@ -64,7 +64,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.setItem(
     SESSION_KEY,
-    JSON.stringify({ token: "tok", exp: Date.now() + 60 * 60 * 1000 })
+    JSON.stringify({ exp: Date.now() + 60 * 60 * 1000 })
   );
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
@@ -191,11 +191,11 @@ describe("AdminApp publish", () => {
 
     await waitFor(() => expect(saveBodies).toHaveLength(1));
     expect(saveBodies[0]).toMatchObject({
-      token: "tok",
       notes: "Initial publish",
       baseSha: "sha1",
       force: false,
     });
+    expect(saveBodies[0].token).toBeUndefined();
     expect(saveBodies[0].products.map((p) => p.id)).toEqual(["ring-box"]);
 
     expect(await screen.findByText("Published products.json.")).toBeInTheDocument();

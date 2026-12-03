@@ -21,3 +21,4 @@ admin_api_origin       = "https://<api-id>.execute-api.ap-south-1.amazonaws.com"
 # Contact form uses the same API Gateway origin (issue #156).
 public_api_origin      = "https://<api-id>.execute-api.ap-south-1.amazonaws.com"
 region                 = "ap-south-1"
+admin_allowed_origin = "https://dd4hzdnwrj3px.cloudfront.net"

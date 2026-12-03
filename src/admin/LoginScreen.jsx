@@ -94,7 +94,7 @@ export default function LoginScreen({ onLogin }) {
           {!remember && (
             <p className="mt-4 flex items-start gap-1.5 text-[11px] leading-relaxed text-[#b5ab97]">
               <CheckCircle className="mt-0.5 h-3 w-3 shrink-0" />
-              Your session ends automatically after a few hours — sign in again when it does.
+              Your session ends automatically after a short period — sign in again when it does.
             </p>
           )}
         </div>

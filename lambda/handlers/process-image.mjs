@@ -9,60 +9,47 @@ import {
   S3_BUCKET_KEY_RE,
   variantKeyFor,
 } from "../../shared/images.mjs";
-import { verifySession } from "../../shared/session.mjs";
+import { verifyRequestSession } from "../../shared/session.mjs";
+import { corsHeaders, isAllowedOrigin, jsonResponse } from "../../shared/http.mjs";
 
 // After the admin panel PUTs a photo via its presigned URL, this function reads
 // the object back from S3, generates the responsive jpg/webp variants and
 // records image metadata (path, dimensions, byte size) so the frontend can
 // render srcSets straight from the CDN.
 
-const JSON_STATIC = {
-  "Content-Type": "application/json",
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
-};
-
-const json = (status, body) =>
-  new Response(JSON.stringify(body), { status, headers: JSON_STATIC });
 
 const VERSION_QUALITY = { jpg: 82, webp: 80 };
 const CACHE_IMMUTABLE = "public, max-age=31536000, immutable";
 
 export default async (req) => {
-  if (req.method === "OPTIONS") return json(200, { ok: true });
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(req) });
 
   const secret = process.env.JWT_SECRET;
   const bucket = process.env.S3_BUCKET;
 
   if (!secret) {
-    return json(500, {
-      ok: false,
-      message: "Server is missing JWT_SECRET. Publishing is disabled until it is set.",
-    });
+    return jsonResponse(req, 500, { ok: false, message: "Server is missing JWT_SECRET. Publishing is disabled until it is set." });
   }
   if (!bucket) {
-    return json(500, {
-      ok: false,
-      message: "Server is missing S3_BUCKET. Set it in SSM Parameter Store.",
-    });
+    return jsonResponse(req, 500, { ok: false, message: "Server is missing S3_BUCKET. Set it in SSM Parameter Store." });
   }
-  if (req.method !== "POST") return json(405, { ok: false, message: "Method not allowed" });
+  if (!isAllowedOrigin(req)) return jsonResponse(req, 403, { ok: false, message: "Origin not allowed." });
+  if (req.method !== "POST") return jsonResponse(req, 405, { ok: false, message: "Method not allowed" });
 
   let body;
   try {
     body = await req.json();
   } catch {
-    return json(400, { ok: false, message: "Invalid JSON body." });
+    return jsonResponse(req, 400, { ok: false, message: "Invalid JSON body." });
   }
 
-  if (!verifySession(body.token, secret)) {
-    return json(401, { ok: false, message: "Invalid or expired admin session. Log in again in the admin panel." });
+  if (!(await verifyRequestSession(req, body, secret))) {
+    return jsonResponse(req, 401, { ok: false, message: "Invalid or expired admin session. Log in again in the admin panel." });
   }
 
   const key = typeof body.key === "string" ? body.key : "";
   if (!S3_BUCKET_KEY_RE.test(key)) {
-    return json(400, { ok: false, message: `Invalid image key: ${key}` });
+    return jsonResponse(req, 400, { ok: false, message: `Invalid image key: ${key}` });
   }
 
   const s3 = new S3Client({ region: process.env.AWS_REGION || "ap-south-1" });
@@ -98,23 +85,23 @@ export default async (req) => {
     storedType = obj.storedType;
   } catch (e) {
     const msg = e?.name === "NoSuchKey" ? "Nothing was uploaded for this image yet." : `S3 read failed — ${e?.message || e}`;
-    return json(502, { ok: false, message: msg });
+    return jsonResponse(req, 502, { ok: false, message: msg });
   }
 
   // Authoritative checks on the bytes we just read — the declared
   // content-length at presign time is client-supplied and can't be trusted
   // (issue #23).
   if (source.byteLength === 0) {
-    return json(400, { ok: false, message: "Uploaded file is empty." });
+    return jsonResponse(req, 400, { ok: false, message: "Uploaded file is empty." });
   }
   if (source.byteLength > MAX_UPLOAD_BYTES) {
-    return json(400, {
+    return jsonResponse(req, 400, {
       ok: false,
       message: "Image is too large. Keep uploads under 15 MB.",
     });
   }
   if (storedType && !ALLOWED_CONTENT_TYPES.includes(storedType)) {
-    return json(400, {
+    return jsonResponse(req, 400, {
       ok: false,
       message: `Unsupported image type "${storedType}". Use one of: ${ALLOWED_CONTENT_TYPES.join(", ")}.`,
     });
@@ -123,10 +110,10 @@ export default async (req) => {
   try {
     const meta = await sharp(source).metadata();
     if (!meta.width || !meta.height) {
-      return json(400, { ok: false, message: "Uploaded file is not a readable image." });
+      return jsonResponse(req, 400, { ok: false, message: "Uploaded file is not a readable image." });
     }
     if (!ALLOWED_IMAGE_FORMATS.includes(String(meta.format || "").toLowerCase())) {
-      return json(400, {
+      return jsonResponse(req, 400, {
         ok: false,
         message: `"${meta.format || "unknown"}" files are not supported. Upload a JPEG, PNG, WebP or AVIF image.`,
       });
@@ -148,7 +135,7 @@ export default async (req) => {
       }
     }
 
-    return json(200, {
+    return jsonResponse(req, 200, {
       ok: true,
       metadata: {
         path: key,
@@ -160,6 +147,6 @@ export default async (req) => {
       variants,
     });
   } catch (e) {
-    return json(502, { ok: false, message: "Image processing failed — " + (e?.message || e) });
+    return jsonResponse(req, 502, { ok: false, message: "Image processing failed — " + (e?.message || e) });
   }
 };
