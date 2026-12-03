@@ -417,7 +417,7 @@ npm run test:admin     # admin panel responsive checks (mobile/tablet)
 `/admin.html` is behind a sign-in screen. Logging in calls `POST /api/admin-login` on the AWS
 Lambda, which checks the password against `ADMIN_TOKEN` and returns a short-lived session token
 signed with `JWT_SECRET`. The token is stored in `sessionStorage` (or `localStorage` when “Keep
-me signed in” is ticked), expires after `SESSION_TTL_HOURS` (default 12), and is verified by every
+me signed in” is ticked), expires after `SESSION_TTL_HOURS` (default 2), and is verified by every
 admin route on each call. Sign out anytime via the button in the admin header. No extra AWS
 services are used — HMAC signing runs inside the same Lambda that serves the API.
 
@@ -442,7 +442,7 @@ Product photos no longer live in the GitHub repo. The admin panel uploads them s
 | -------------------- | -------------------------------------------- |
 | `ADMIN_TOKEN`        | admin password — checked by `admin-login`    |
 | `JWT_SECRET`         | random string used to sign admin sessions    |
-| `SESSION_TTL_HOURS`  | hours an admin session stays valid (default 12) |
+| `SESSION_TTL_HOURS`  | hours an admin session stays valid (default 2) |
 | `GITHUB_TOKEN`       | repo-scoped token (unchanged)                |
 | `GITHUB_REPO`        | `ganesh-159th/Riddhi-Siddhi-Gift-Pack`       |
 | `AWS_REGION`         | `ap-south-1`                                 |

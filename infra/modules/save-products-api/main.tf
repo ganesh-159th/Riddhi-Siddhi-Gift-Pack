@@ -15,6 +15,7 @@ locals {
 
   routes = {
     "admin-login"       = { public = false }
+    "admin-logout"      = { public = false }
     "history-products"  = { public = false }
     "rollback-products" = { public = false }
     "presign-image"     = { public = false }
@@ -452,9 +453,11 @@ resource "aws_api_gateway_gateway_response" "cors" {
   response_type = each.value
 
   response_parameters = {
-    "gatewayresponse.header.Access-Control-Allow-Origin"  = "'*'"
-    "gatewayresponse.header.Access-Control-Allow-Headers" = "'Content-Type,Authorization'"
-    "gatewayresponse.header.Access-Control-Allow-Methods" = "'POST,OPTIONS'"
+    "gatewayresponse.header.Access-Control-Allow-Origin"      = "'${var.admin_allowed_origin}'"
+    "gatewayresponse.header.Access-Control-Allow-Headers"     = "'Content-Type,Authorization'"
+    "gatewayresponse.header.Access-Control-Allow-Methods"     = "'POST,OPTIONS'"
+    "gatewayresponse.header.Access-Control-Allow-Credentials" = "'true'"
+    "gatewayresponse.header.Vary"                             = "'Origin'"
   }
 }
 

@@ -59,15 +59,18 @@ const stubGitHub = ({ current }) => {
   return { fn, calls };
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   process.env.GITHUB_REPO = REPO;
   process.env.GITHUB_TOKEN = "gh-token";
   process.env.JWT_SECRET = "test-secret";
-  // No SSM prefix: the wrapper skips SSM and reads process.env directly, which
-  // is exactly the local/dev path we want to exercise here.
+  process.env.ADMIN_ALLOWED_ORIGINS = "https://example.test";
   delete process.env.SSM_PREFIX;
   delete process.env.S3_BUCKET;
   delete process.env.AWS_REGION;
+  const { __resetSessionStoreForTests } = await import("../shared/session.mjs");
+  const { __resetLoginThrottleForTests } = await import("../shared/login-throttle.mjs");
+  __resetSessionStoreForTests();
+  __resetLoginThrottleForTests();
 });
 
 afterEach(() => {
@@ -97,7 +100,7 @@ describe("Lambda save-products wrapper", () => {
 
     const res = await handler(event({ httpMethod: "OPTIONS", body: "" }));
 
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode).toBe(204);
     expect(fn).not.toHaveBeenCalled();
   });
 

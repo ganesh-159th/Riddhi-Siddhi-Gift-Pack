@@ -111,6 +111,7 @@ module "save_products_api" {
   secret_parameter_arns   = module.backend_secrets.parameter_arns
   s3_bucket_arn           = module.static_site.bucket_arn
   enquiries_bucket_arn    = module.enquiries_storage.bucket_arn
+  admin_allowed_origin    = var.admin_allowed_origin
   tags                    = local.tags
 
   # The account's total Lambda concurrency is only 10, so reserving the module

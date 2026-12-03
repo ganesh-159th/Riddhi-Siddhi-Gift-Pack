@@ -42,7 +42,7 @@ const revisionLabel = (revs, sha) => {
   return r ? r.short : String(sha || "").slice(0, 7);
 };
 
-export default function HistoryDialog({ open, token, post, onClose, onRestored }) {
+export default function HistoryDialog({ open, post, onClose, onRestored }) {
   const [revisions, setRevisions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -66,7 +66,7 @@ export default function HistoryDialog({ open, token, post, onClose, onRestored }
     setRestoring(null);
     setRestoreNotes("");
     setStatus(null);
-    post("history-products", { token, action: "list" })
+    post("history-products", { action: "list" })
       .then((res) => {
         if (cancelled) return;
         if (!res.ok) {
@@ -102,8 +102,8 @@ export default function HistoryDialog({ open, token, post, onClose, onRestored }
     setComparing(true);
     setDiff((d) => (d && d.error ? null : d));
     Promise.all([
-      post("history-products", { token, action: "get", sha: fromSha }),
-      post("history-products", { token, action: "get", sha: toSha }),
+      post("history-products", { action: "get", sha: fromSha }),
+      post("history-products", { action: "get", sha: toSha }),
     ])
       .then(([a, b]) => {
         if (cancelled) return;
@@ -138,7 +138,6 @@ export default function HistoryDialog({ open, token, post, onClose, onRestored }
     setStatus(null);
     try {
       const res = await post("rollback-products", {
-        token,
         sha: restoring.sha,
         notes: restoreNotes,
       });
@@ -155,7 +154,7 @@ export default function HistoryDialog({ open, token, post, onClose, onRestored }
       if (Array.isArray(res.d?.products)) onRestored(res.d.products, res.d.sha);
       setRestoring(null);
       setRestoreNotes("");
-      const lst = await post("history-products", { token, action: "list" });
+      const lst = await post("history-products", { action: "list" });
       if (lst.ok && Array.isArray(lst.d?.revisions)) setRevisions(lst.d.revisions);
     } catch (e) {
       setStatus({ msg: String(e?.message || e) || "Restore failed.", isError: true });

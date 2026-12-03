@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import { corsHeaders, getClientIp } from "../../shared/http.mjs";
 
 const MIN_FILL_MS = 3_000; // form must take at least this long to fill
 const RATE_LIMIT = 5; // max submissions per IP per window
@@ -19,16 +20,9 @@ const prune = () => {
   }
 };
 
-const json = (status, obj) =>
-  new Response(JSON.stringify(obj), {
-    status,
-    headers: {
-      "Content-Type": "application/json",
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+
+const json = (req, status, obj) =>
+  new Response(JSON.stringify(obj), { status, headers: corsHeaders(req) });
 
 // Block text containing obvious spam: URLs/links, excessive characters, crypto/viagra style keywords.
 const URL_RE = /https?:\/\/|www\.|\b[a-z0-9-]+(\.[a-z0-9-]+)+\b/i;
@@ -39,13 +33,10 @@ const GARBAGE_RE = /(.)\1{4,}|[<>{}[\]\\^`|~@$%#*+=]/;
 const clean = (v) => (typeof v === "string" ? v.trim().slice(0, 500) : "");
 
 export default async (req) => {
-  if (req.method === "OPTIONS") return json(200, { ok: true });
-  if (req.method !== "POST") return json(405, { ok: false, error: "Method not allowed" });
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(req) });
+  if (req.method !== "POST") return json(req, 405, { ok: false, error: "Method not allowed" });
 
-  const ip =
-    req.headers.get("cf-connecting-ip") ||
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    "unknown";
+  const ip = getClientIp(req);
 
   prune();
 
@@ -53,28 +44,28 @@ export default async (req) => {
   const now = Date.now();
   const hits = (rateMap.get(ip) || []).filter((t) => now - t < RATE_WINDOW_MS);
   if (hits.length >= RATE_LIMIT) {
-    return json(429, { ok: false, error: "Too many submissions. Please wait a moment and try again." });
+    return json(req, 429, { ok: false, error: "Too many submissions. Please wait a moment and try again." });
   }
 
   let body;
   try {
     body = await req.json();
   } catch {
-    return json(400, { ok: false, error: "Invalid request body." });
+    return json(req, 400, { ok: false, error: "Invalid request body." });
   }
 
   // ---- honeypot fields (must be empty) ----
   if (clean(body.tf_hp_name) || clean(body.tf_hp_email)) {
-    return json(200, { ok: true, honeypot: true }); // silently swallow bots
+    return json(req, 200, { ok: true, honeypot: true }); // silently swallow bots
   }
   if (clean(body.bot_field)) {
-    return json(200, { ok: true, honeypot: true });
+    return json(req, 200, { ok: true, honeypot: true });
   }
 
   // ---- time-based check: human takes >= 3s to complete the form ----
   const fillMs = Number(body.tf_fill_ms);
   if (!fillMs || isNaN(fillMs) || fillMs < MIN_FILL_MS) {
-    return json(200, { ok: true, honeypot: true });
+    return json(req, 200, { ok: true, honeypot: true });
   }
 
   // ---- content filtering ----
@@ -82,16 +73,16 @@ export default async (req) => {
   const message = clean(body.message);
   const phone = clean(body.phone);
   if (!name || !phone || !message) {
-    return json(400, { ok: false, error: "Name, phone and message are required." });
+    return json(req, 400, { ok: false, error: "Name, phone and message are required." });
   }
   if (name.length > 80 || name.length < 2 || URL_RE.test(name) || SPAM_RE.test(name) || GARBAGE_RE.test(name)) {
-    return json(400, { ok: false, error: "Please enter a valid business or contact name." });
+    return json(req, 400, { ok: false, error: "Please enter a valid business or contact name." });
   }
   if (SPAM_RE.test(message) || GARBAGE_RE.test(message)) {
-    return json(400, { ok: false, error: "Your message looks like spam. Please rephrase and try again." });
+    return json(req, 400, { ok: false, error: "Your message looks like spam. Please rephrase and try again." });
   }
   if (!/^[+0-9][0-9 ().-]{6,16}$/.test(phone)) {
-    return json(400, { ok: false, error: "Please enter a valid phone number." });
+    return json(req, 400, { ok: false, error: "Please enter a valid phone number." });
   }
 
   // Record a successful hit for rate limiting
@@ -99,7 +90,7 @@ export default async (req) => {
   rateMap.set(ip, hits);
 
   const bucket = process.env.ENQUIRIES_BUCKET;
-  if (!bucket) return json(500, { ok: false, error: "Lead storage is not configured." });
+  if (!bucket) return json(req, 500, { ok: false, error: "Lead storage is not configured." });
 
   const submittedAt = new Date();
   const day = submittedAt.toISOString().slice(0, 10);
@@ -125,8 +116,8 @@ export default async (req) => {
       })
     );
   } catch {
-    return json(502, { ok: false, error: "Could not save the enquiry. Please try again." });
+    return json(req, 502, { ok: false, error: "Could not save the enquiry. Please try again." });
   }
 
-  return json(200, { ok: true });
+  return json(req, 200, { ok: true });
 };

@@ -29,13 +29,10 @@ const LS_KEY = "rsp_products_v1";
 // placeholder path -> { path, meta }, so a retry after a failure reuses the
 // same S3 object instead of uploading a duplicate.
 const LS_UPLOADS_KEY = "rsp_uploads_v1";
-// Admin session (issue #18): { token, exp } signed by the admin-login Lambda.
-// Kept in sessionStorage by default, localStorage when "remember me".
-const SESSION_STORAGE_NAME = "rsp_admin_session";
+// Admin session (issue #18, #137): HttpOnly cookie set by admin-login Lambda.
+// Client keeps only expiry metadata for UI; auth is enforced server-side.
+const SESSION_META_KEY = "rsp_admin_session_meta";
 
-// Every admin function runs on AWS (Lambda + API Gateway, issue #130).
-// VITE_AWS_API_URL is the /api base URL injected at build time; access control
-// is the signed admin session verified inside the Lambda.
 const AWS_API_URL = (import.meta.env.VITE_AWS_API_URL || "").replace(/\/+$/, "");
 const endpointUrl = (name) => `${AWS_API_URL}/api/${name}`;
 
@@ -50,10 +47,10 @@ const ConflictDialog = lazy(() => import("./ConflictDialog.jsx"));
 const loadSession = () => {
   for (const store of [localStorage, sessionStorage]) {
     try {
-      const raw = store.getItem(SESSION_STORAGE_NAME);
+      const raw = store.getItem(SESSION_META_KEY);
       if (!raw) continue;
       const s = JSON.parse(raw);
-      if (s && s.token && Number.isFinite(s.exp) && s.exp > Date.now()) return s;
+      if (s && Number.isFinite(s.exp) && s.exp > Date.now()) return { exp: s.exp };
     } catch {}
   }
   return null;
@@ -177,7 +174,7 @@ export default function AdminApp() {
     if (!auth) return;
     let cancelled = false;
     if (draftBaseShaRef.current) return;
-    post("history-products", { token: auth.token, action: "current" })
+    post("history-products", { action: "current" })
       .then((res) => {
         if (cancelled || !res.ok) return;
         pinBaseSha(res.d.sha);
@@ -200,28 +197,32 @@ export default function AdminApp() {
     } catch {}
   };
 
-  // ---- session (issue #18): login via the admin-login function, log out by
-  // clearing the stored session. The token is only ever held by the functions. ----
+  // ---- session (issue #18, #137): cookie-based auth, server verifies/revokes ----
   const keepSession = (s, remember) => {
     try {
-      (remember ? localStorage : sessionStorage).setItem(SESSION_STORAGE_NAME, JSON.stringify(s));
+      (remember ? localStorage : sessionStorage).setItem(SESSION_META_KEY, JSON.stringify({ exp: s.exp }));
+      (remember ? sessionStorage : localStorage).removeItem(SESSION_META_KEY);
     } catch {}
   };
   const clearSession = () => {
     try {
-      sessionStorage.removeItem(SESSION_STORAGE_NAME);
-      localStorage.removeItem(SESSION_STORAGE_NAME);
+      sessionStorage.removeItem(SESSION_META_KEY);
+      localStorage.removeItem(SESSION_META_KEY);
     } catch {}
     setAuth(null);
   };
   const login = async (password, remember) => {
     const res = await post("admin-login", { password });
-    if (!res.ok || !res.d?.token) {
+    if (!res.ok || !res.d?.exp) {
       throw new Error((res.d && res.d.message) || "Invalid admin password.");
     }
-    const s = { token: res.d.token, exp: res.d.exp };
+    const s = { exp: res.d.exp };
     keepSession(s, remember);
     setAuth(s);
+  };
+  const logout = async () => {
+    try { await post("admin-logout", {}); } catch {}
+    clearSession();
   };
 
   const updateProducts = (prods) => {
@@ -402,11 +403,12 @@ export default function AdminApp() {
     const headers = { "Content-Type": "application/json" };
     return fetch(endpointUrl(name), {
       method: "POST",
+      credentials: "include",
       headers,
-      body: JSON.stringify(body),
+      body: JSON.stringify(body || {}),
     }).then(async (r) => {
       const d = await r.json().catch(() => ({}));
-      if (name !== "admin-login" && r.status === 401) clearSession();
+      if (name !== "admin-login" && name !== "admin-logout" && r.status === 401) clearSession();
       return { ok: r.ok && !!d.ok, d, status: r.status };
     });
   };
@@ -419,7 +421,7 @@ export default function AdminApp() {
   // rather than leaving a duplicate for the orphan sweep to collect. Photos that
   // finished uploading in an earlier attempt are replayed from the local cache
   // and never re-uploaded.
-  const uploadPhoto = async ({ token, placeholder, productId, taken }) => {
+  const uploadPhoto = async ({ placeholder, productId, taken }) => {
     const pending = pendingFilesRef.current[placeholder];
     const base = String(placeholder)
       .replace(/^images\//, "")
@@ -429,7 +431,6 @@ export default function AdminApp() {
     if (cached && cached.path) return cached;
 
     const presign = await post("presign-image", {
-      token,
       productId,
       name: pending.name,
       uploadId: base,
@@ -451,7 +452,6 @@ export default function AdminApp() {
     }
 
     const processed = await post("process-image", {
-      token,
       key: presign.d.key,
     });
     if (!processed.ok) {
@@ -520,7 +520,7 @@ export default function AdminApp() {
   // Pull the authoritative head (sha + products) from the function. Used by the
   // conflict dialog's "load latest", where we already know the sha.
   const pullCurrent = async () => {
-    const res = await post("history-products", { token: auth.token, action: "current" });
+    const res = await post("history-products", { action: "current" });
     if (!res.ok || !Array.isArray(res.d.products)) {
       throw new Error((res.d && res.d.message) || "Could not read the latest products.json.");
     }
@@ -536,7 +536,7 @@ export default function AdminApp() {
       showStatus("Sign in to publish.", true);
       return;
     }
-    const token = auth.token;
+
     notesRef.current = notes || "";
 
     setPublishing(true);
@@ -569,7 +569,7 @@ export default function AdminApp() {
           for (const placeholder of placeholders) {
             const productId = pidOf.get(placeholder) || placeholder.split("-")[0];
             const { path, meta } = await uploadPhoto({
-              token,
+    
               placeholder,
               productId,
               taken,
@@ -586,7 +586,6 @@ export default function AdminApp() {
         // the write (409) if the repo has moved on since (issue #23).
         const res = await post("save-products", {
           products: toSave,
-          token,
           notes,
           baseSha: draftBaseShaRef.current || undefined,
           force,
@@ -712,7 +711,7 @@ export default function AdminApp() {
         setLive(live);
         setLiveText(JSON.stringify(live));
         if (!auth) return;
-        return post("history-products", { token: auth.token, action: "current" })
+        return post("history-products", { action: "current" })
           .then((res) => {
             if (res.ok) {
               pinBaseSha(res.d.sha);
@@ -749,7 +748,7 @@ export default function AdminApp() {
         setLive(live);
         setLiveText(JSON.stringify(live));
         if (auth) {
-          post("history-products", { token: auth.token, action: "current" })
+          post("history-products", { action: "current" })
             .then((res) => {
               if (res.ok) {
                 pinBaseSha(res.d.sha);
@@ -764,7 +763,7 @@ export default function AdminApp() {
   };
 
   const { statuses } = computeStatuses(products, live || []);
-  const tokenReady = !!auth;
+  const sessionReady = !!auth;
   const pendingTargets = new Set(Object.keys(pendingFilesRef.current));
   const scheduledDateLabel = (iso) => {
     const d = new Date(iso);
@@ -832,7 +831,7 @@ export default function AdminApp() {
             </a>
             <button
               type="button"
-              onClick={clearSession}
+              onClick={logout}
               aria-label="Sign out"
               className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-wine-500/30 px-4 py-2 text-xs font-semibold text-wine-500 transition hover:bg-wine-500 hover:text-cream active:scale-95"
             >
@@ -1080,7 +1079,7 @@ export default function AdminApp() {
         live={live}
         pendingCount={Object.keys(pendingFilesRef.current).length}
         pendingTargets={pendingTargets}
-        tokenReady={tokenReady}
+        sessionReady={sessionReady}
         publishing={publishing}
         onCancel={() => setPublishOpen(false)}
         onConfirm={publish}
@@ -1096,7 +1095,7 @@ export default function AdminApp() {
         >
           <HistoryDialog
             open={historyOpen}
-            token={auth.token}
+
             post={post}
             onClose={() => setHistoryOpen(false)}
             onRestored={onRestored}

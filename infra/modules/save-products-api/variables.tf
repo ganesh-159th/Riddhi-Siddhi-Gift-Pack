@@ -113,3 +113,10 @@ variable "tags" {
   description = "Tags applied to every resource."
   default     = {}
 }
+
+
+variable "admin_allowed_origin" {
+  type        = string
+  description = "Allowed browser origin for admin CORS responses."
+  default     = "https://dd4hzdnwrj3px.cloudfront.net"
+}

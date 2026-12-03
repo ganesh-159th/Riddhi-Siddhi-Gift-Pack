@@ -26,7 +26,7 @@ export default function PublishDialog({
   live,
   pendingCount,
   pendingTargets,
-  tokenReady,
+  sessionReady,
   publishing,
   onCancel,
   onConfirm,
@@ -152,7 +152,7 @@ export default function PublishDialog({
             </p>
           )}
 
-          {!tokenReady && (
+          {!sessionReady && (
             <p className="mt-4 rounded-xl border border-wine-500/30 bg-wine-500/5 px-3 py-2.5 text-xs text-wine-500">
               Your admin session has expired — sign in again in the panel to publish.
             </p>
@@ -186,7 +186,7 @@ export default function PublishDialog({
           </button>
           <button
             type="button"
-            disabled={!isReady || !tokenReady || publishing}
+            disabled={!isReady || !sessionReady || publishing}
             onClick={() => onConfirm(notes.trim())}
             className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-ink px-5 text-sm font-semibold text-cream transition hover:bg-agold-600 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
           >

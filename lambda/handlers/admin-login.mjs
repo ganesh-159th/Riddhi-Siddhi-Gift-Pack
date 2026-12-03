@@ -1,25 +1,11 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { signSession } from "../../shared/session.mjs";
+import { clearSessionCookie, corsHeaders, getClientIp, isAllowedOrigin, jsonResponse, sessionCookie } from "../../shared/http.mjs";
+import { checkLoginThrottle, clearLoginFailures, recordLoginFailure } from "../../shared/login-throttle.mjs";
 
-// Admin login (issue #18): verifies the password against ADMIN_TOKEN and, on
-// success, returns a short-lived signed session token. Every later admin call
-// (presign-image, process-image, save-products) re-verifies that token.
-// Pure HMAC signing inside the Lambda; no extra AWS service is involved.
+// Admin login (issue #18, #137): verifies password, enforces throttling/lockout,
+// returns short-lived signed session in HttpOnly cookie.
 
-const JSON_STATIC = {
-  "Content-Type": "application/json",
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
-};
-
-const json = (status, body) =>
-  new Response(JSON.stringify(body), { status, headers: JSON_STATIC });
-
-// Constant-time comparison that is safe even when the two inputs differ in
-// length: both sides are hashed to a fixed size first, so no length-leak and
-// no timing difference. Tolerates stray whitespace (e.g. a newline pasted into
-// the SSM parameter) via trim() by the caller.
 const safeEqual = (a, b) => {
   const hab = createHash("sha256").update(String(a)).digest();
   const hbb = createHash("sha256").update(String(b)).digest();
@@ -27,14 +13,15 @@ const safeEqual = (a, b) => {
 };
 
 export default async (req) => {
-  if (req.method === "OPTIONS") return json(200, { ok: true });
-  if (req.method !== "POST") return json(405, { ok: false, message: "Method not allowed" });
+  const headers = corsHeaders(req);
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
+  if (!isAllowedOrigin(req)) return jsonResponse(req, 403, { ok: false, message: "Origin not allowed." });
+  if (req.method !== "POST") return jsonResponse(req, 405, { ok: false, message: "Method not allowed" });
 
   const password = (process.env.ADMIN_TOKEN || "").trim();
   const secret = process.env.JWT_SECRET;
-
   if (!password || !secret) {
-    return json(500, {
+    return jsonResponse(req, 500, {
       ok: false,
       message: "Server is missing ADMIN_TOKEN / JWT_SECRET. Set them in SSM Parameter Store.",
     });
@@ -44,13 +31,45 @@ export default async (req) => {
   try {
     body = await req.json();
   } catch {
-    return json(400, { ok: false, message: "Invalid JSON body." });
+    return jsonResponse(req, 400, { ok: false, message: "Invalid JSON body." });
+  }
+
+  const ip = getClientIp(req);
+  const account = "admin";
+  const throttle = await checkLoginThrottle({ ip, account });
+  if (!throttle.allowed) {
+    const retryAfter = Math.max(1, Math.ceil(throttle.retryAfterMs / 1000));
+    return jsonResponse(
+      req,
+      429,
+      { ok: false, message: "Too many failed login attempts. Try again later.", retryAfter },
+      { "Retry-After": String(retryAfter) }
+    );
   }
 
   if (!body.password || !safeEqual(body.password, password)) {
-    return json(401, { ok: false, message: "Invalid admin password." });
+    const failure = await recordLoginFailure({ ip, account });
+    if (failure.locked) {
+      const retryAfter = Math.max(1, Math.ceil(failure.retryAfterMs / 1000));
+      return jsonResponse(
+        req,
+        429,
+        { ok: false, message: "Too many failed login attempts. Account temporarily locked.", retryAfter },
+        { "Retry-After": String(retryAfter) }
+      );
+    }
+    return jsonResponse(req, 401, { ok: false, message: "Invalid admin password." }, {
+      "Set-Cookie": clearSessionCookie(req),
+    });
   }
 
+  await clearLoginFailures({ ip, account });
   const { token, exp } = signSession(secret, process.env.SESSION_TTL_HOURS);
-  return json(200, { ok: true, token, exp, expiresIn: Math.floor((exp - Date.now()) / 1000) });
+  const maxAge = Math.max(0, Math.floor((exp - Date.now()) / 1000));
+  return jsonResponse(
+    req,
+    200,
+    { ok: true, exp, expiresIn: maxAge },
+    { "Set-Cookie": sessionCookie(req, token, maxAge) }
+  );
 };
