@@ -26,7 +26,7 @@ resource "aws_wafv2_web_acl" "cloudfront" {
   provider = aws.us_east_1
 
   name        = var.name
-  description = "Rate limiting and common-rule protection for the public site (issue #128)"
+  description = "Rate limiting and common-rule protection for the public site - issue 128"
   scope       = "CLOUDFRONT"
 
   default_action {
