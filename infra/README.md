@@ -3,10 +3,10 @@
 This directory is Terraform IaC for the production AWS stack in account
 `352329341119` (`ap-south-1`): a private S3 bucket behind a CloudFront
 distribution (OAC), the two CloudFront Functions (index rewrite +
-`Permissions-Policy`), the security headers, the GitHub OIDC deploy role, the
-cost guardrails (SNS + AWS Budget), and the Lambda + API Gateway that serve
-every `/api/*` route. It is the **source of truth for production**, including
-the contact API. `provision/cloudformation/site.yaml` is a legacy reference of
+`Permissions-Policy`), the security headers, the AWS WAF web ACL (issue #128), the
+GitHub OIDC deploy role, the cost guardrails (SNS + AWS Budget), and the Lambda +
+API Gateway that serve every `/api/*` route. It is the **source of truth for
+production**, including the contact API. `provision/cloudformation/site.yaml` is a legacy reference of
 the original hand-built resources: there is no active `riddhi-site` stack, and
 that template has no API Gateway.
 
@@ -24,6 +24,7 @@ infra/
 │                       #   scoped OIDC role GitHub Actions uses for Terraform
 ├── modules/
 │   ├── static-site/    # S3 + CloudFront + OAC + Functions + header policies
+│   ├── waf/            # us-east-1 CLOUDFRONT WAFv2 web ACL (rate + common rules)
 │   ├── log-storage/    # private S3 bucket for CloudFront + S3 access logs
 │   ├── backup/         # versioning companion + scheduled products.json/image backups
 │   ├── observability/  # SNS alerts, CloudWatch dashboard, alarms, Synthetics
@@ -154,8 +155,9 @@ with no CloudFront origin); existing Netlify Forms exports can be imported with
 
 Cost: Lambda and CloudWatch stay in the free tier at publish volumes. API
 Gateway REST is free for the first 1M calls/month for 12 months, then $3.50/M.
-Stage method throttling (5 req/s, 10 burst) needs no WAF. SSM standard
-parameters are free. The observability stack (dashboards, alarms, log delivery)
+Stage method throttling (5 req/s, 10 burst) is free and independent of WAF; the
+public site's WAF is on CloudFront (see "AWS WAF, rate limiting and DDoS"). SSM
+standard parameters are free. The observability stack (dashboards, alarms, log delivery)
 also stays in the free tier; only the optional synthetic canary is billed
 (~USD 0.9/month on the default hourly schedule). Deliberate choices that keep the bill at ~$0: no VPC (a NAT
 Gateway is ~$32/month), no provisioned concurrency, and a 30-day log retention.
@@ -254,6 +256,81 @@ it into state instead of trying to create it.
 
 Restore steps (including restoring from an S3 version or delete marker) are in
 [README.md](../README.md#backups--disaster-recovery-issue-41).
+
+## AWS WAF, rate limiting and DDoS (issue #128)
+
+`module.waf` creates a **CLOUDFRONT-scoped WAFv2 web ACL** in `us-east-1`, and
+the `static-site` module attaches it to the distribution via `web_acl_id`. It
+has four rules (the Free plan allows five):
+
+| Rule | Type | Purpose |
+| --- | --- | --- |
+| `aws-ip-reputation` | AWS Managed Rules | Block known-bad source IPs |
+| `aws-common` | AWS Managed Rules (Core) | OWASP-style common attacks |
+| `aws-known-bad-inputs` | AWS Managed Rules | Malformed / exploit payloads |
+| `rate-limit-per-ip` | Rate-based | Block one IP above `waf_rate_limit` (default 2,000) per 5 min |
+
+**Rate limiting on the API is separate and free.** Every `/api/*` route (login,
+history, rollback, presign, process-image, publish and contact) is throttled at
+API Gateway (`aws_api_gateway_method_settings.routes`), and login has an extra
+per-IP/account lockout in `shared/login-throttle.mjs`. Those endpoints live on
+API Gateway, not CloudFront, so the CloudFront WAF does not inspect them.
+
+### Cost: use the CloudFront flat-rate Free plan ($0/month)
+
+AWS WAF has **no standalone free tier**. Pay-as-you-go is about **$5/WebACL +
+$1/rule/month + $0.60/million requests** — roughly **$9/month even when idle**.
+To get WAF at **$0 with no usage billing and no overage charges**, put the
+distribution on the **CloudFront flat-rate Free plan** (1M requests + 100 GB per
+month, up to 5 WAF rules, DDoS included). This site does ~4k–16k requests and
+<0.4 GB a month, so it stays at $0.
+
+| Billing model | Idle | At current traffic |
+| --- | --- | --- |
+| Pay-as-you-go WAF | ~$9/month | ~$9/month |
+| **CloudFront flat-rate Free plan** | **$0** | **$0 (no overage)** |
+| Shield Advanced | — | ~$3,000/month (do **not** enable) |
+
+Shield **Standard** DDoS protection is automatic and free on every CloudFront
+distribution; the issue's "Shield alarms/monitoring" is satisfied by Shield
+Standard plus the existing CloudWatch alarms, with **no** Shield Advanced
+subscription.
+
+### One-time manual step: switch to the Free plan
+
+The plan switch is **console-only** — there is no CloudFront/WAF/Terraform API
+for it (confirmed against the AWS SDK/CLI). Order matters:
+
+1. `terraform apply` first, so the WAF web ACL exists and is associated (a plan
+   requires a web ACL to stay associated).
+2. CloudFront console → select the distribution → **Pricing plan** → choose
+   **Free** → save.
+3. Confirm the distribution still shows the web ACL and the console usage
+   tracker reads well under 100%.
+
+Between step 1 and step 2 WAF bills pay-as-you-go prorated hourly, so switch the
+same day (a few cents).
+
+> The account must be on the **Paid** plan to use flat-rate plans (Free Tier
+> accounts are excluded); this account is already `accountPlanType = PAID`.
+> While on a plan the web ACL must remain associated — do not remove it.
+
+### CI permission (one-time)
+
+Re-apply `infra/bootstrap` once after pulling this change: `bootstrap/waf.tf`
+grants the Terraform CI role `wafv2:*` (plus optional WAF log permissions).
+Without it the `terraform.yml` apply fails with `AccessDenied`.
+
+### Verify
+
+```bash
+# The distribution's WebACLId must be the WAF ARN, not empty:
+aws cloudfront get-distribution-config --id "$CLOUDFRONT_DISTRIBUTION_ID" \
+  --region us-east-1 --query 'DistributionConfig.WebACLId' --output text
+```
+
+`infra/scripts/verify-launch-gates.sh` checks that the WebACL is associated. It
+no longer requires Shield Advanced (which would cost ~$3,000/month).
 
 ## Automating plan/apply in GitHub Actions
 
@@ -362,11 +439,13 @@ Manual steps afterwards:
 - CloudFront distributions take a few minutes to delete; `terraform destroy`
   waits for it.
 
-> Note: the free-tier guidelines still apply: no WAF, no Route 53,
-> `PriceClass_200`. The only compute is the admin API Lambda/API Gateway
-> (issue #130), which stays inside the free tier at publish volumes. It
-> is the reason the static site cost (~USD 0.10/month) is no longer the whole
-> bill, but at admin-publish traffic the added cost rounds to zero.
+> Note: the free-tier guidelines still apply: no Route 53 and `PriceClass_200`.
+> AWS WAF (issue #128) is included at **$0/month** on the CloudFront flat-rate
+> Free plan — see "AWS WAF, rate limiting and DDoS". The only compute is the
+> admin API Lambda/API Gateway (issue #130), which stays inside the free tier at
+> publish volumes. It is the reason the static site cost (~USD 0.10/month) is no
+> longer the whole bill, but at admin-publish traffic the added cost rounds to
+> zero.
 
 ## Adding the custom domain later
 

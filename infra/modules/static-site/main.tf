@@ -2,8 +2,9 @@
 #
 # Terraform mirror of provision/cloudformation/site.yaml (the resources behind
 # it were adopted into the "riddhi-site" stack). Everything here stays inside
-# the AWS free tier: no Lambda, no API Gateway, no WAF, no Route 53. See
-# infra/README.md and README "Cost & budget guardrails".
+# the AWS free tier: no Route 53. AWS WAF is optional via `web_acl_id` (issue
+# #128); on the CloudFront flat-rate Free plan it is included at $0/month.
+# See infra/README.md and README "Cost & budget guardrails".
 #
 # CloudFront Functions only exist in us-east-1, so this module takes a
 # us_east_1 provider alias for the two functions. All other resources follow
@@ -372,6 +373,7 @@ resource "aws_cloudfront_distribution" "site" {
   price_class         = var.price_class
   http_version        = "http2"
   aliases             = var.custom_domain != "" ? [var.custom_domain] : []
+  web_acl_id          = var.web_acl_id != "" ? var.web_acl_id : null
   tags                = var.tags
 
   origin {

@@ -98,19 +98,20 @@ else
 fi
 
 waf_id=""
-shield_count=""
 if [[ "$aws_ready" == 1 ]]; then
   waf_id=$(aws cloudfront get-distribution-config --id "$DISTRIBUTION_ID" --region us-east-1 \
     --query 'DistributionConfig.WebACLId' --output text 2>/dev/null || true)
-  shield_count=$(aws shield list-protections --region us-east-1 \
-    --query 'length(Protections)' --output text 2>/dev/null || true)
 fi
-if [[ -n "$waf_id" && "$waf_id" != "None" && "$shield_count" =~ ^[0-9]+$ && "$shield_count" -gt 0 ]]; then
-  record "WAF + DDoS protection active" PASS "CloudFront WebACL ${waf_id}, ${shield_count} Shield protection(s)"
-elif [[ "$aws_ready" == 0 ]]; then
+# Shield Standard (L3/4 DDoS) is automatic and free on every CloudFront
+# distribution and is NOT returned by `aws shield list-protections` — that API
+# only lists Shield Advanced protections (~$3,000/month), which this project
+# deliberately does not use. So the free launch gate checks the WAF web ACL only.
+if [[ "$aws_ready" == 0 ]]; then
   record "WAF + DDoS protection active" SKIP "AWS credentials unavailable"
+elif [[ -n "$waf_id" && "$waf_id" != "None" ]]; then
+  record "WAF + DDoS protection active" PASS "CloudFront WebACL ${waf_id}; Shield Standard DDoS is automatic"
 else
-  record "WAF + DDoS protection active" FAIL "WebACLId=${waf_id:-none}, Shield=${shield_count:-not subscribed} (issue #128)"
+  record "WAF + DDoS protection active" FAIL "WebACLId=${waf_id:-none} (issue #128)"
 fi
 
 login_code="000"

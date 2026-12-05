@@ -34,6 +34,17 @@ variable "price_class" {
   default     = "PriceClass_200"
 }
 
+variable "waf_rate_limit" {
+  type        = number
+  description = "Max requests from one IP per rolling 5 minutes before WAF blocks it (issue #128). Keep the web ACL at <=5 rules for the CloudFront Free plan."
+  default     = 2000
+
+  validation {
+    condition     = var.waf_rate_limit >= 100 && var.waf_rate_limit <= 20000000
+    error_message = "waf_rate_limit must be between 100 and 20,000,000 (AWS WAF limits)."
+  }
+}
+
 variable "rollback_retention_days" {
   type        = number
   description = "Days rollbacks/ snapshots are kept. Must match deploy.yml (7)."
