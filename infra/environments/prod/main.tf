@@ -26,6 +26,21 @@ provider "aws" {
   region = "us-east-1"
 }
 
+# AWS WAF for the CloudFront distribution (issue #128). The web ACL must live in
+# us-east-1 (CLOUDFRONT scope), hence the provider alias. Shield Standard DDoS
+# protection is automatic and free; Shield Advanced is intentionally not used.
+module "waf" {
+  source = "../../modules/waf"
+
+  providers = {
+    aws.us_east_1 = aws.us_east_1
+  }
+
+  name       = "riddhi-cloudfront-waf"
+  rate_limit = var.waf_rate_limit
+  tags       = local.tags
+}
+
 module "log_storage" {
   source = "../../modules/log-storage"
 
@@ -52,6 +67,7 @@ module "static_site" {
   csp_report_uri                    = var.csp_report_uri
   admin_api_origin                  = var.admin_api_origin
   public_api_origin                 = var.public_api_origin
+  web_acl_id                        = module.waf.web_acl_arn
   tags                              = local.tags
 
   # The log bucket policy must exist before S3 enables server access logging.

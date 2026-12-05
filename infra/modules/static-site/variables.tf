@@ -26,6 +26,12 @@ variable "price_class" {
   default     = "PriceClass_200"
 }
 
+variable "web_acl_id" {
+  type        = string
+  description = "ARN of the us-east-1 (CLOUDFRONT scope) AWS WAFv2 web ACL to associate (issue #128). Empty leaves the distribution without WAF."
+  default     = ""
+}
+
 variable "rollback_retention_days" {
   type        = number
   description = "Days rollbacks/ snapshots are kept. Must match deploy.yml's prune window (7)."

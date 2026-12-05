@@ -1,3 +1,13 @@
+output "web_acl_arn" {
+  value       = module.waf.web_acl_arn
+  description = "ARN of the CloudFront WAF web ACL (issue #128). Must stay associated while on the flat-rate Free plan."
+}
+
+output "web_acl_name" {
+  value       = module.waf.name
+  description = "Name of the CloudFront WAF web ACL."
+}
+
 output "bucket_name" {
   value       = module.static_site.bucket_name
   description = "Set this as the S3_BUCKET GitHub variable"
