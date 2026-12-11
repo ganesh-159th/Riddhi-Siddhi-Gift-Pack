@@ -45,6 +45,12 @@ variable "waf_rate_limit" {
   }
 }
 
+variable "enable_waf" {
+  type        = bool
+  description = "Attach the CloudFront AWS WAF web ACL (issue #128). Off by default so the pay-as-you-go WAF cost (~$9/month) is not incurred while the site is still being finished. Set true for launch."
+  default     = false
+}
+
 variable "rollback_retention_days" {
   type        = number
   description = "Days rollbacks/ snapshots are kept. Must match deploy.yml (7)."

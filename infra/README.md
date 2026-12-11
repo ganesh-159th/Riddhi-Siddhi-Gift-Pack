@@ -102,8 +102,11 @@ terraform apply
 # 3. Create/rotate the credentials. The script creates the SecureString
 #    parameters if they do not exist; they are not Terraform-managed, so their
 #    values never enter state.
+#    GITHUB_TOKEN must be a fine-grained PAT scoped to this repo only with
+#    Contents: Read and write, and a short expiry (<= 90 days). Rotate it on a
+#    schedule before it expires (issue #136).
 #    (Still in infra/environments/prod, so the script is ../../scripts/.)
-GITHUB_TOKEN=ghp_... JWT_SECRET=... ADMIN_TOKEN=... ../../scripts/set-secrets.sh
+GITHUB_TOKEN=github_pat_... JWT_SECRET=... ADMIN_TOKEN=... ../../scripts/set-secrets.sh
 
 # 4. Wire the frontend (GitHub repo settings)
 #    Variable AWS_API_URL = terraform output -raw aws_api_url
@@ -259,6 +262,13 @@ Restore steps (including restoring from an S3 version or delete marker) are in
 
 ## AWS WAF, rate limiting and DDoS (issue #128)
 
+> **Currently disabled until launch to save cost.** `enable_waf` defaults to
+> `false`, so `module.waf` is not created and the web ACL's ~$9/month
+> pay-as-you-go charge is not billed. When the site is ready to go live, set
+> `enable_waf = true` in `terraform.tfvars` and apply — the web ACL is recreated
+> and re-attached to CloudFront. Until then `verify-launch-gates.sh` reports the
+> WAF gate as `FAIL`, which is expected and must be green before launch.
+
 `module.waf` creates a **CLOUDFRONT-scoped WAFv2 web ACL** in `us-east-1`, and
 the `static-site` module attaches it to the distribution via `web_acl_id`. It
 has four rules (the Free plan allows five):
@@ -313,7 +323,9 @@ same day (a few cents).
 
 > The account must be on the **Paid** plan to use flat-rate plans (Free Tier
 > accounts are excluded); this account is already `accountPlanType = PAID`.
-> While on a plan the web ACL must remain associated — do not remove it.
+> While on a plan the web ACL must remain associated — do not remove it. To pause
+> WAF cost before launch, set `enable_waf = false` (see the note at the top of
+> this section) instead of manually detaching the ACL.
 
 ### CI permission (one-time)
 
@@ -324,7 +336,8 @@ Without it the `terraform.yml` apply fails with `AccessDenied`.
 ### Verify
 
 ```bash
-# The distribution's WebACLId must be the WAF ARN, not empty:
+# While WAF is enabled the WebACLId is the WAF ARN. It is empty ("None") while
+# enable_waf = false, which is expected until launch:
 aws cloudfront get-distribution-config --id "$CLOUDFRONT_DISTRIBUTION_ID" \
   --region us-east-1 --query 'DistributionConfig.WebACLId' --output text
 ```

@@ -209,6 +209,37 @@ Everything is gated by CI/CD. There is no path to production that bypasses the p
 - **Pinned actions** — every `uses:` in these workflows is pinned to a full commit SHA (tag shown in
   the trailing comment), so third-party action code cannot change underneath the pipeline.
 
+## CI & credential security (issue #136)
+
+- **`persist-credentials: false`** — every `actions/checkout` step under `.github/workflows/` runs with
+  `persist-credentials: false`, so the job token is never left behind in `.git/config` for later
+  steps. The one workflow that must push (`visual-baselines.yml`) authenticates that single push
+  explicitly with the job-scoped `github.token` instead.
+- **Backend `GITHUB_TOKEN` — fine-grained and expiring** — the token the admin Lambda uses to write
+  `products.json`/`products/*` must be a **fine-grained PAT** scoped to *only this repository* with
+  the minimum permissions (`Contents: Read and write`, `Metadata: Read`) and a short **expiration**
+  (≤ 90 days). Classic repo-scoped tokens are not used. Store it — never commit it — with
+  `infra/scripts/set-secrets.sh` into SSM (`/riddhi/prod/GITHUB_TOKEN`); it never enters Terraform
+  state or CI logs.
+- **Rotation** — rotate the PAT, `JWT_SECRET` and `ADMIN_TOKEN` on a schedule (at minimum before the
+  PAT expires; quarterly is a good default) by re-running:
+
+  ```bash
+  GITHUB_TOKEN=<new-fine-grained-pat> JWT_SECRET="$(openssl rand -hex 32)" \
+    ADMIN_TOKEN="$(openssl rand -hex 32)" ./infra/scripts/set-secrets.sh
+  ```
+
+  Rotating `JWT_SECRET` signs out existing admin sessions. Any credential that was ever committed,
+  pasted into a log, or baked into a bundle must be **revoked and rotated** — overwriting the SSM
+  value alone does not invalidate the old token.
+- **No secrets in the public bundle** — only the public API base URL (`VITE_AWS_API_URL`) is injected
+  at build time; no API key or token ships to browsers. `npm run verify:build` fails the build if a
+  GitHub token, AWS access key ID, or private-key block is found in `dist/`.
+- **Secret scanning + push protection** — the repo is public, so both are free. Enable them under
+  `Settings → Code security` (`Secret scanning` → *Enabled*, `Push protection` → *Enabled*). Push
+  protection blocks a credential before it can be pushed at all. (CodeQL/dependency review still sit
+  behind the `ENABLE_GHAS` switch described above.)
+
 ## Cost & budget guardrails (issues #42, #43)
 
 This site is **S3 + CloudFront only** (a static site), so the site itself stays well
@@ -443,7 +474,7 @@ Product photos no longer live in the GitHub repo. The admin panel uploads them s
 | `ADMIN_TOKEN`        | admin password — checked by `admin-login`    |
 | `JWT_SECRET`         | random string used to sign admin sessions    |
 | `SESSION_TTL_HOURS`  | hours an admin session stays valid (default 2) |
-| `GITHUB_TOKEN`       | repo-scoped token (unchanged)                |
+| `GITHUB_TOKEN`       | fine-grained PAT, this repo only, `Contents: write`, ≤90-day expiry |
 | `GITHUB_REPO`        | `ganesh-159th/Riddhi-Siddhi-Gift-Pack`       |
 | `AWS_REGION`         | `ap-south-1`                                 |
 | `S3_BUCKET`          | `riddhi-siddhi-gift-pack-prod`               |

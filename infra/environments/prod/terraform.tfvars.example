@@ -14,6 +14,9 @@ canary_schedule        = "rate(1 hour)"
 github_oidc_sub_prefix = "repo:ganesh-159th@112203904/Riddhi-Siddhi-Gift-Pack@1329157001"
 role_name              = "riddhi-cicd"
 monthly_budget_usd     = 1
+# AWS WAF is left OFF until launch to avoid the ~$9/month pay-as-you-go cost.
+# Flip to true when the site is ready to go live (issue #128).
+enable_waf             = false
 # Optional: set after deploying save-products API to collect CSP violation reports.
 # csp_report_uri       = "https://<api-id>.execute-api.ap-south-1.amazonaws.com/prod/api/csp-report"
 # Origin only (no /prod path) of `terraform output -raw aws_api_url` (issue #127).
