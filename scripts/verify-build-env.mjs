@@ -5,6 +5,20 @@ const ROOT = resolve(import.meta.dirname, "..");
 
 const normalizeBase = (value) => String(value || "").trim().replace(/\/+$/, "");
 
+// High-confidence credential shapes that must never end up in the browser
+// bundle. Only well-known, unambiguous prefixes are matched so normal hashed
+// asset/identifiers cannot trip the gate. Issue #136.
+const SECRET_PATTERNS = [
+  { name: "GitHub token", pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b/ },
+  { name: "GitHub fine-grained PAT", pattern: /\bgithub_pat_[A-Za-z0-9_]{22,}\b/ },
+  { name: "AWS access key ID", pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
+  { name: "private key block", pattern: /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/ },
+];
+
+export function findSecretMaterial(text) {
+  return SECRET_PATTERNS.filter(({ pattern }) => pattern.test(String(text))).map(({ name }) => name);
+}
+
 function entryAsset(distDir, htmlFile) {
   const htmlPath = join(distDir, htmlFile);
   if (!existsSync(htmlPath)) throw new Error(`Missing build artifact: ${htmlPath}`);
@@ -41,6 +55,17 @@ export function verifyBuildEnv({ distDir = join(ROOT, "dist"), apiUrl = process.
   const bundles = readdirSync(assetsDir)
     .filter((file) => file.endsWith(".js"))
     .map((file) => readFileSync(join(assetsDir, file), "utf8"));
+
+  // Fail the build if any credential shape leaked into the public artifacts.
+  for (const [label, text] of [
+    ["index.html", main],
+    ["admin.html", admin],
+    ...bundles.map((code, i) => [`assets bundle #${i + 1}`, code]),
+  ]) {
+    const found = findSecretMaterial(text);
+    if (found.length) errors.push(`Secret material (${found.join(", ")}) found in ${label}.`);
+  }
+
   if (bundles.some((code) => code.includes("/.netlify/functions/submit-enquiry"))) {
     errors.push("Bundle still contains the retired Netlify contact endpoint.");
   }

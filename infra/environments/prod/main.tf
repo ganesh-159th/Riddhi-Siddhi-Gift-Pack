@@ -29,8 +29,13 @@ provider "aws" {
 # AWS WAF for the CloudFront distribution (issue #128). The web ACL must live in
 # us-east-1 (CLOUDFRONT scope), hence the provider alias. Shield Standard DDoS
 # protection is automatic and free; Shield Advanced is intentionally not used.
+#
+# WAF is OFF by default (var.enable_waf) to avoid its ~$9/month pay-as-you-go
+# cost until launch. Set enable_waf = true in terraform.tfvars when the site is
+# ready to go live; this recreates and attaches the web ACL.
 module "waf" {
   source = "../../modules/waf"
+  count  = var.enable_waf ? 1 : 0
 
   providers = {
     aws.us_east_1 = aws.us_east_1
@@ -67,7 +72,7 @@ module "static_site" {
   csp_report_uri                    = var.csp_report_uri
   admin_api_origin                  = var.admin_api_origin
   public_api_origin                 = var.public_api_origin
-  web_acl_id                        = module.waf.web_acl_arn
+  web_acl_id                        = try(module.waf[0].web_acl_arn, "")
   tags                              = local.tags
 
   # The log bucket policy must exist before S3 enables server access logging.

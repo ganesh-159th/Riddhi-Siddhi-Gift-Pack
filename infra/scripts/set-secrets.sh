@@ -7,8 +7,13 @@
 # --overwrite creates when absent) so real values never pass through Terraform
 # state or CI logs. Run it once after the first apply, and again on rotation.
 #
+# GITHUB_TOKEN must be a fine-grained PAT scoped to this repository only with
+# Contents: Read and write, and a short expiry (<= 90 days). Rotate it on a
+# schedule before it expires (issue #136). Revoke the old token in GitHub as
+# well; overwriting the SSM value does not invalidate the previous token.
+#
 # Usage (from the repo root):
-#   GITHUB_TOKEN=ghp_... JWT_SECRET="$(openssl rand -hex 32)" \
+#   GITHUB_TOKEN=github_pat_... JWT_SECRET="$(openssl rand -hex 32)" \
 #     ADMIN_TOKEN="$(openssl rand -hex 32)" ./infra/scripts/set-secrets.sh
 #   PREFIX=/riddhi/prod AWS_REGION=ap-south-1 ./infra/scripts/set-secrets.sh
 # (From infra/, drop the leading infra/:  ./scripts/set-secrets.sh)
