@@ -25,11 +25,11 @@
     "test:cwv": "node scripts/verify-cwv.mjs"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1183.0",
-    "@aws-sdk/client-ssm": "^3.1183.0",
-    "@aws-sdk/s3-request-presigner": "^3.1183.0",
-    "i18next": "^27.2.10",
-    "lucide-react": "^1.85.0",
+    "@aws-sdk/client-s3": "^3.1187.0",
+    "@aws-sdk/client-ssm": "^3.1187.0",
+    "@aws-sdk/s3-request-presigner": "^3.1187.0",
+    "i18next": "^27.2.11",
+    "lucide-react": "^1.89.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-i18next": "^18.0.3",
