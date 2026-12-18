@@ -437,20 +437,24 @@ resource "aws_lambda_permission" "csp_report_options" {
 # or the browser sees an opaque network error instead of the real status.
 # Every specific type that can be returned by this contract is covered; the
 # DEFAULT_* types catch anything else.
+#
+# status_code and response_templates are pinned to AWS defaults to avoid
+# perpetual plan drift (provider reads API defaults into state).
 locals {
-  cors_gateway_response_types = toset([
-    "DEFAULT_4XX",
-    "DEFAULT_5XX",
-    "THROTTLED",
-    "BAD_REQUEST_BODY",
-    "MISSING_AUTHENTICATION_TOKEN",
-  ])
+  cors_gateway_responses = {
+    DEFAULT_4XX                  = { status_code = null }
+    DEFAULT_5XX                  = { status_code = null }
+    THROTTLED                    = { status_code = "429" }
+    BAD_REQUEST_BODY             = { status_code = "400" }
+    MISSING_AUTHENTICATION_TOKEN = { status_code = "403" }
+  }
 }
 
 resource "aws_api_gateway_gateway_response" "cors" {
-  for_each      = local.cors_gateway_response_types
+  for_each      = local.cors_gateway_responses
   rest_api_id   = aws_api_gateway_rest_api.this.id
-  response_type = each.value
+  response_type = each.key
+  status_code   = each.value.status_code
 
   response_parameters = {
     "gatewayresponse.header.Access-Control-Allow-Origin"      = "'${var.admin_allowed_origin}'"
@@ -458,6 +462,10 @@ resource "aws_api_gateway_gateway_response" "cors" {
     "gatewayresponse.header.Access-Control-Allow-Methods"     = "'POST,OPTIONS'"
     "gatewayresponse.header.Access-Control-Allow-Credentials" = "'true'"
     "gatewayresponse.header.Vary"                             = "'Origin'"
+  }
+
+  response_templates = {
+    "application/json" = "{\"message\":$context.error.messageString}"
   }
 }
 
