@@ -117,8 +117,12 @@ part of `terraform output -raw aws_api_url` (drop the `/prod` stage path). The
 static-site module pins the admin and public CSPs to that origin; the admin CSP
 also allows the site bucket's S3 host. The legacy CloudFormation template's
 `AdminApiOrigin` parameter is not used in production. Update these if the API
-address or site bucket changes. CI derives both variables from the `AWS_API_URL`
-repository variable, so that variable must stay set.
+address or site bucket changes. Site origins (CloudFront/custom domain and
+localhost) are passed to the Lambda's `ADMIN_ALLOWED_ORIGINS` from
+`local.api_allowed_origins`, so re-run `terraform apply` after changing
+`cdn_domain`, `custom_domain` or `admin_allowed_origin`; otherwise browser calls
+from a new origin are rejected. CI derives both CSP variables from the
+`AWS_API_URL` repository variable, so that variable must stay set.
 
 To prove the deployed contact API is live (the state-backed output is the same
 value CI passes to the frontend):
@@ -133,6 +137,9 @@ curl -i -X POST "$API/api/submit-enquiry" -H 'Content-Type: application/json' \
   -d '{"name":"Launch Check","phone":"+919999999999","tf_fill_ms":5000,"message":"Please send a quote."}'
 # 200 + a new enquiries/<YYYY-MM-DD>/<uuid>.json object in the enquiries bucket
 ```
+
+Browser requests carrying an `Origin` outside `ADMIN_ALLOWED_ORIGINS` receive 403;
+the curl examples above have no `Origin`, so they remain valid server-side checks.
 
 Verified live on 2026-11-29: `OPTIONS` 200 with CORS headers, spam POST 400,
 honeypot POST 200 (`honeypot: true`), valid POST 200 and the matching S3 object

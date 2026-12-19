@@ -120,3 +120,9 @@ variable "admin_allowed_origin" {
   description = "Allowed browser origin for admin CORS responses."
   default     = "https://dd4hzdnwrj3px.cloudfront.net"
 }
+
+variable "allowed_origins" {
+  type        = string
+  description = "Comma-separated browser origins enforced by the Lambda. Empty keeps the built-in defaults."
+  default     = ""
+}
