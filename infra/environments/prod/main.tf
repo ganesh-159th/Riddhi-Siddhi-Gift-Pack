@@ -18,6 +18,8 @@ locals {
   api_allowed_origins = distinct(compact([
     "https://${var.cdn_domain}",
     var.admin_allowed_origin,
+    "https://riddhisiddhigift.com",
+    "https://www.riddhisiddhigift.com",
     var.custom_domain != "" ? "https://${var.custom_domain}" : null,
     var.custom_domain != "" && !startswith(var.custom_domain, "www.") ? "https://www.${var.custom_domain}" : null,
     "http://localhost:5173",
