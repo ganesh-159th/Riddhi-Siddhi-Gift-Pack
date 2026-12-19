@@ -14,6 +14,15 @@ locals {
 
   # /riddhi/prod/<NAME> — read at runtime by the Lambda, never in TF state.
   backend_secret_prefix = "/riddhi/prod"
+
+  api_allowed_origins = distinct(compact([
+    "https://${var.cdn_domain}",
+    var.admin_allowed_origin,
+    var.custom_domain != "" ? "https://${var.custom_domain}" : null,
+    var.custom_domain != "" && !startswith(var.custom_domain, "www.") ? "https://www.${var.custom_domain}" : null,
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+  ]))
 }
 
 provider "aws" {
@@ -133,6 +142,7 @@ module "save_products_api" {
   s3_bucket_arn           = module.static_site.bucket_arn
   enquiries_bucket_arn    = module.enquiries_storage.bucket_arn
   admin_allowed_origin    = var.admin_allowed_origin
+  allowed_origins         = join(",", local.api_allowed_origins)
   tags                    = local.tags
 
   # The account's total Lambda concurrency is only 10, so reserving the module

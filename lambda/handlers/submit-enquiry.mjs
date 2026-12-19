@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
-import { corsHeaders, getClientIp } from "../../shared/http.mjs";
+import { corsHeaders, getClientIp, isAllowedOrigin } from "../../shared/http.mjs";
 
 const MIN_FILL_MS = 3_000; // form must take at least this long to fill
 const RATE_LIMIT = 5; // max submissions per IP per window
@@ -33,6 +33,7 @@ const GARBAGE_RE = /(.)\1{4,}|[<>{}[\]\\^`|~@$%#*+=]/;
 const clean = (v) => (typeof v === "string" ? v.trim().slice(0, 500) : "");
 
 export default async (req) => {
+  if (!isAllowedOrigin(req)) return json(req, 403, { ok: false, error: "Origin not allowed." });
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(req) });
   if (req.method !== "POST") return json(req, 405, { ok: false, error: "Method not allowed" });
 

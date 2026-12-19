@@ -180,11 +180,14 @@ resource "aws_lambda_function" "save_products" {
   reserved_concurrent_executions = var.reserved_concurrency
 
   environment {
-    variables = {
-      SSM_PREFIX                          = var.secret_parameter_prefix
-      ORPHAN_GRACE_MINUTES                = tostring(var.orphan_grace_minutes)
-      AWS_NODEJS_CONNECTION_REUSE_ENABLED = "1"
-    }
+    variables = merge(
+      {
+        SSM_PREFIX                          = var.secret_parameter_prefix
+        ORPHAN_GRACE_MINUTES                = tostring(var.orphan_grace_minutes)
+        AWS_NODEJS_CONNECTION_REUSE_ENABLED = "1"
+      },
+      var.allowed_origins != "" ? { ADMIN_ALLOWED_ORIGINS = var.allowed_origins } : {},
+    )
   }
 
   depends_on = [

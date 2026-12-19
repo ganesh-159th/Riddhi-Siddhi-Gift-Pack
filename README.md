@@ -591,6 +591,14 @@ are report-only; pass `enforce=true` to a manual run to fail it on any `FAIL`/`S
 Link that run when ticking a gate in #44 — never tick a `FAIL` or `SKIP` gate. The
 remaining blockers are the custom domain/HTTPS certificate (#129) and WAF/Shield (#128).
 
+### Issue #181 security decisions (2026-12-19)
+
+- WAF stays off (`enable_waf = false`) to avoid the ~$9/month charge; the web ACL module remains ready for a later launch.
+- No new billable AWS resources: contact abuse checks run in the existing Lambda, and admin/public API Gateway stage throttling (5 rps, 10 burst) is free. The contact handler's 5/minute-per-IP limit is per warm container, so stage throttling is the durable layer.
+- CORS: the Lambda allowlist is enforced on admin and contact routes, and responses to a disallowed origin omit `Access-Control-Allow-Origin`. Terraform passes the same site origins to the Lambda (re-apply after any domain change). Gateway-generated errors stay pinned to `admin_allowed_origin` because the admin and public pages share the CloudFront site origin; a custom-domain mismatch is tracked in #129.
+- CSP/security headers stay in the CloudFront response-header policies. `csp_report_uri` is deliberately unset because no report collector is deployed. Session cookies are HttpOnly/Secure/SameSite=Lax, TTL defaults to 2 hours, and credentials come from SSM with no defaults.
+- Scanning: Dependabot and `npm audit --audit-level=high` are active and block main pushes. CodeQL requires the repository variable `ENABLE_GHAS=true`; Snyk requires `SNYK_TOKEN`. Both are pending an owner decision and add no AWS cost.
+
 ## Active launch work
 
 The Netlify migration gate (#130) is complete. Remaining work is tracked in the

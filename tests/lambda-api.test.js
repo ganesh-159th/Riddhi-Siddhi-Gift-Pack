@@ -2,6 +2,7 @@ import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 import { S3Client } from "@aws-sdk/client-s3";
 import { handler } from "../lambda/save-products/index.mjs";
 import { signSession } from "../shared/session.mjs";
+import { corsHeaders, isAllowedOrigin } from "../shared/http.mjs";
 
 const REPO = "ganesh-159th/Riddhi-Siddhi-Gift-Pack";
 
@@ -238,5 +239,42 @@ describe("admin API routing", () => {
     expect(preflight.statusCode).toBe(204);
     expect(preflight.headers["access-control-allow-credentials"]).toBe("true");
     expect(preflight.headers["access-control-allow-origin"]).toBe("https://example.test");
+  });
+
+  test("rejects contact submissions from a disallowed origin without CORS access", async () => {
+    const send = vi.spyOn(S3Client.prototype, "send").mockResolvedValue({});
+    const res = result(await handler(event("/api/submit-enquiry", enquiry(), { origin: "https://evil.test" })));
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ ok: false, error: "Origin not allowed." });
+    expect(res.headers["Access-Control-Allow-Origin"]).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test("rejects preflight from a disallowed origin without CORS access", async () => {
+    const preflight = await handler({
+      ...event("/api/submit-enquiry", {}, { origin: "https://evil.test" }),
+      httpMethod: "OPTIONS",
+    });
+    expect(preflight.statusCode).toBe(403);
+    expect(preflight.headers["Access-Control-Allow-Origin"]).toBeUndefined();
+  });
+});
+
+describe("CORS origin handling", () => {
+  const reqWithOrigin = (origin) => ({ headers: { get: () => origin } });
+
+  test("echoes an allowed origin", () => {
+    expect(corsHeaders(reqWithOrigin("https://example.test"))["Access-Control-Allow-Origin"]).toBe("https://example.test");
+    expect(isAllowedOrigin(reqWithOrigin("https://example.test"))).toBe(true);
+  });
+
+  test("omits CORS access for a disallowed origin", () => {
+    expect(corsHeaders(reqWithOrigin("https://evil.test"))["Access-Control-Allow-Origin"]).toBeUndefined();
+    expect(isAllowedOrigin(reqWithOrigin("https://evil.test"))).toBe(false);
+  });
+
+  test("keeps the fallback for server calls without an Origin header", () => {
+    expect(corsHeaders(reqWithOrigin(""))["Access-Control-Allow-Origin"]).toBe("https://example.test");
+    expect(isAllowedOrigin(reqWithOrigin(""))).toBe(true);
   });
 });

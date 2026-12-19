@@ -18,15 +18,16 @@ export function allowedOrigins() {
 export function corsHeaders(req, methods = "POST, OPTIONS") {
   const origin = req?.headers?.get?.("origin") || "";
   const allow = allowedOrigins();
-  const allowOrigin = allow.includes(origin) ? origin : allow[0];
-  return {
+  const headers = {
     "Content-Type": "application/json",
-    "Access-Control-Allow-Origin": allowOrigin,
     "Access-Control-Allow-Methods": methods,
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Allow-Credentials": "true",
     Vary: "Origin",
   };
+  if (!origin) return { ...headers, "Access-Control-Allow-Origin": allow[0] };
+  if (!allow.includes(origin)) return headers;
+  return { ...headers, "Access-Control-Allow-Origin": origin };
 }
 
 export function jsonResponse(req, status, body, extra = {}, extraHeaders = {}) {
