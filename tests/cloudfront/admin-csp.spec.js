@@ -7,7 +7,8 @@ const s3Origin = `https://${bucket}.s3.${region}.amazonaws.com`;
 const uploadUrl = `${s3Origin}/products/csp-e2e.jpg`;
 
 const corsHeaders = {
-  "access-control-allow-origin": "*",
+  "access-control-allow-origin": "https://dd4hzdnwrj3px.cloudfront.net",
+  "access-control-allow-credentials": "true",
   "access-control-allow-headers": "content-type,authorization",
   "access-control-allow-methods": "POST,PUT,OPTIONS",
 };
@@ -37,10 +38,13 @@ test("CloudFront admin page permits only the pinned cross-origin calls", async (
     });
   });
 
-  await page.route(`${apiOrigin}/api/admin-login`, (route) =>
+  const apiRoute = (path) => (url) =>
+    url.href.startsWith(apiOrigin) && url.pathname.endsWith(path);
+
+  await page.route(apiRoute("/api/admin-login"), (route) =>
     route.fulfill(json({ ok: true, token: "csp-e2e", exp: Date.now() + 3_600_000 }))
   );
-  await page.route(`${apiOrigin}/api/history-products`, (route) =>
+  await page.route(apiRoute("/api/history-products"), (route) =>
     route.fulfill(json({ ok: true, sha: "csp-e2e", products: [] }))
   );
   await page.route(uploadUrl, (route) => route.fulfill({ status: 200, headers: corsHeaders }));
