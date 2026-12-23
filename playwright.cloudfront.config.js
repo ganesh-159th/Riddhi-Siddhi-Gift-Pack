@@ -9,7 +9,7 @@ if (!/^https:\/\/[A-Za-z0-9.-]+$/.test(apiOrigin)) {
 
 export default defineConfig({
   testDir: "./tests/cloudfront",
-  testMatch: "**/*.spec.js",
+  testMatch: "admin-csp.spec.js",
   timeout: 60_000,
   expect: {
     timeout: 15_000,

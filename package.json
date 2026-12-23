@@ -22,7 +22,10 @@
     "test:e2e": "playwright test tests/e2e/admin-responsive.spec.js tests/e2e/landing.spec.js tests/e2e/admin-crud.spec.js",
     "test:admin": "playwright test tests/e2e/admin-responsive.spec.js",
     "test:csp:cloudfront": "playwright test --config=playwright.cloudfront.config.js",
-    "test:cwv": "node scripts/verify-cwv.mjs"
+    "test:cwv": "node scripts/verify-cwv.mjs",
+    "test:smoke:cloudfront": "playwright test --config=playwright.cloudfront-smoke.config.js",
+    "verify:enquiry": "node scripts/verify-enquiry.mjs",
+    "verify:live-headers": "node scripts/check-live-headers.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1191.0",
