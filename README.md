@@ -43,6 +43,7 @@ Everything is deployed through GitHub Actions — there is no manual path to pro
 - [Product image storage](#product-image-storage-s3--cloudfront)
 - [Backups & disaster recovery](#backups--disaster-recovery-issue-41)
 - [Logging, monitoring & alerting](#logging-monitoring--alerting-issue-39)
+- [Ops runbook (owner/on-call)](docs/ops-runbook.md)
 - [Local SEO checklist](#local-seo-checklist-issue-33)
 - [Netlify → AWS migration (complete)](#netlify--aws-migration-issue-130--complete)
 - [Master checklist](https://github.com/ganesh-159th/Riddhi-Siddhi-Gift-Pack/issues/44)
