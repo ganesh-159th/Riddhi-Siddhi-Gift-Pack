@@ -31,6 +31,22 @@ Alerts are wired by Terraform (`infra/modules/observability`, `infra/modules/cos
   - **Uptime monitor:** TODO
   - **Status page:** TODO
 
+## Release checklist (issue #185)
+
+Follow this path for every production release:
+
+1. **PR ready**: changes are on a branch/PR (no direct pushes to `main`), scope reviewed, secrets not committed.
+2. **CI green**: required checks pass on the PR (at minimum: `Quality gates (lint, tests, build)`, `E2E (landing + admin)`, `Visual regression (UI gate)`, `Dependency audit (npm audit)`; include `Terraform (fmt + validate)` / `Dependency review` when they run). Resolve or explicitly accept any security findings.
+3. **Review + approval**: required reviewer approves; CODEOWNERS review for infra/workflows/backend changes.
+4. **Merge to `main`**: merge only after checks/reviews are satisfied (branch protection should enforce this).
+5. **Deploy**: `Deploy` workflow runs on `main` (or manual dispatch on `main`). Approve the `production` environment gate when prompted.
+6. **Smoke test**: confirm `Deploy` smoke step passed, then verify live site:
+   - `npm run verify:live-headers`
+   - `curl -I "$SITE_URL/products.json"` and spot-check `/`, key pages, and admin login as needed.
+   - For launch/UAT changes, run `docs/launch-uat-182.md` / `infra/scripts/verify-launch-gates.sh` and attach evidence.
+7. **Record evidence**: note the commit SHA, deploy run URL, smoke result, and any gate report in the issue/PR.
+8. **Rollback if needed**: if smoke or live verification fails, restore the pre-deploy snapshot (automatic on deploy failure; manual command below) and re-run smoke. Do not roll back `products/*`.
+
 ## Deploy
 
 - Normal deploy: merge to `main`; GitHub Actions `Deploy` workflow builds, snapshots live site to `s3://<site-bucket>/rollbacks/<sha>/`, syncs `dist/`, invalidates CloudFront, smoke-tests.

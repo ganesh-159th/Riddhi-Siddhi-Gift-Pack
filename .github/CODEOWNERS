@@ -1,0 +1,17 @@
+# Default owner
+* @ganesh-159th
+
+# Infrastructure, CI/CD, and backend surface (require owner review)
+# Match both directory and its contents (explicit patterns for GitHub compatibility)
+/.github/ @ganesh-159th
+/.github/** @ganesh-159th
+/infra/ @ganesh-159th
+/infra/** @ganesh-159th
+/provision/ @ganesh-159th
+/provision/** @ganesh-159th
+/lambda/ @ganesh-159th
+/lambda/** @ganesh-159th
+/shared/ @ganesh-159th
+/shared/** @ganesh-159th
+/scripts/ @ganesh-159th
+/scripts/** @ganesh-159th
