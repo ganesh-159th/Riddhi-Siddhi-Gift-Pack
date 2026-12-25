@@ -19,6 +19,16 @@ export function findSecretMaterial(text) {
   return SECRET_PATTERNS.filter(({ pattern }) => pattern.test(String(text))).map(({ name }) => name);
 }
 
+const PLACEHOLDER_PATTERNS = [
+  { name: "GA4 placeholder ID", pattern: /G-X{6,}/ },
+  { name: "Meta Pixel placeholder ID", pattern: /["']123456789["']/ },
+  { name: "REPLACE_ME placeholder", pattern: /\bREPLACE_ME\b/ },
+];
+
+export function findPlaceholderIds(text) {
+  return PLACEHOLDER_PATTERNS.filter(({ pattern }) => pattern.test(String(text))).map(({ name }) => name);
+}
+
 function entryAsset(distDir, htmlFile) {
   const htmlPath = join(distDir, htmlFile);
   if (!existsSync(htmlPath)) throw new Error(`Missing build artifact: ${htmlPath}`);
@@ -64,6 +74,8 @@ export function verifyBuildEnv({ distDir = join(ROOT, "dist"), apiUrl = process.
   ]) {
     const found = findSecretMaterial(text);
     if (found.length) errors.push(`Secret material (${found.join(", ")}) found in ${label}.`);
+    const placeholders = findPlaceholderIds(text);
+    if (placeholders.length) errors.push(`Placeholder config (${placeholders.join(", ")}) found in ${label}.`);
   }
 
   if (bundles.some((code) => code.includes("/.netlify/functions/submit-enquiry"))) {

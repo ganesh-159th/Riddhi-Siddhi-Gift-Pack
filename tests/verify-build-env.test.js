@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { findSecretMaterial, verifyBuildEnv } from "../scripts/verify-build-env.mjs";
+import { findPlaceholderIds, findSecretMaterial, verifyBuildEnv } from "../scripts/verify-build-env.mjs";
 
 const dirs = [];
 
@@ -46,6 +46,19 @@ describe("findSecretMaterial", () => {
   });
 });
 
+describe("findPlaceholderIds", () => {
+  test("flags known placeholder config values", () => {
+    expect(findPlaceholderIds("const ga='G-XXXXXXXXXX';")).toContain("GA4 placeholder ID");
+    expect(findPlaceholderIds('const pixel="123456789";')).toContain("Meta Pixel placeholder ID");
+    expect(findPlaceholderIds("REPLACE_ME")).toContain("REPLACE_ME placeholder");
+  });
+
+  test("ignores real IDs and ordinary build output", () => {
+    expect(findPlaceholderIds("G-C1EMS2C8DH")).toEqual([]);
+    expect(findPlaceholderIds('"/api/submit-enquiry"')).toEqual([]);
+  });
+});
+
 describe("verifyBuildEnv secret guard", () => {
   test("throws when a bundle contains a credential", () => {
     const distDir = fakeDist(
@@ -53,6 +66,14 @@ describe("verifyBuildEnv secret guard", () => {
         "const t=" + JSON.stringify(["gh", "p_", "a".repeat(36)].join("")) + ";",
     );
     expect(() => verifyBuildEnv({ distDir, apiUrl: "https://api.test" })).toThrow(/Secret material/);
+  });
+
+  test("throws when a bundle contains placeholder config", () => {
+    const distDir = fakeDist(
+      "const api=\"https://api.test\";const u=`${api}/api/submit-enquiry`;" +
+        'const ga="G-XXXXXXXXXX";',
+    );
+    expect(() => verifyBuildEnv({ distDir, apiUrl: "https://api.test" })).toThrow(/Placeholder config/);
   });
 
   test("passes a clean bundle", () => {
