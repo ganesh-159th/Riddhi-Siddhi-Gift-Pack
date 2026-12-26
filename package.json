@@ -28,14 +28,14 @@
     "verify:live-headers": "node scripts/check-live-headers.mjs"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1191.0",
-    "@aws-sdk/client-ssm": "^3.1191.0",
-    "@aws-sdk/s3-request-presigner": "^3.1191.0",
-    "i18next": "^27.2.13",
-    "lucide-react": "^1.92.0",
+    "@aws-sdk/client-s3": "^3.1196.0",
+    "@aws-sdk/client-ssm": "^3.1196.0",
+    "@aws-sdk/s3-request-presigner": "^3.1196.0",
+    "i18next": "^27.2.16",
+    "lucide-react": "^1.95.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-i18next": "^18.0.3",
+    "react-i18next": "^18.0.4",
     "sharp": "^0.35.6"
   },
   "devDependencies": {
