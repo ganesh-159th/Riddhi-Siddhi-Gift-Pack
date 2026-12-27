@@ -1,4 +1,4 @@
-import { revokeSession, verifyRequestSession } from "../../shared/session.mjs";
+import { revokeSession, verifyRequestSession, SessionStoreError } from "../../shared/session.mjs";
 import { clearSessionCookie, corsHeaders, isAllowedOrigin, jsonResponse } from "../../shared/http.mjs";
 
 export default async (req) => {
@@ -15,7 +15,16 @@ export default async (req) => {
 
   if (secret) {
     const session = await verifyRequestSession(req, body, secret);
-    if (session?.jti) await revokeSession(session.jti, session.exp);
+    if (session?.jti) {
+      try {
+        await revokeSession(session.jti, session.exp);
+      } catch (e) {
+        if (e instanceof SessionStoreError) {
+          return jsonResponse(req, 503, { ok: false, message: "Session revocation is temporarily unavailable. Try logging out again." });
+        }
+        throw e;
+      }
+    }
   }
 
   return jsonResponse(req, 200, { ok: true }, { "Set-Cookie": clearSessionCookie(req) });

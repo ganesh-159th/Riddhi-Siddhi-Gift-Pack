@@ -2,17 +2,25 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { S3Client, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { parseCookies } from "./http.mjs";
 
-// Admin session tokens (issue #18, #137). Stateless HMAC-SHA256 signed token
-// carrying jti for server-side revocation. Secret lives only in backend env.
+// Admin session tokens (issue #18, #137, #197). Stateless HMAC-SHA256 signed
+// token carrying jti for server-side revocation. Secret lives only in backend env.
 //
 // Format: base64url(JSON { sub, jti, iat, exp }).base64url(hmac)
+
+export class SessionStoreError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "SessionStoreError";
+  }
+}
 
 const b64url = (buf) => Buffer.from(buf).toString("base64url");
 const fromB64url = (s) => Buffer.from(s, "base64url");
 
 const REVOCATION_KEY = "admin/revoked-sessions.json";
-const revocationCache = { loadedAt: 0, data: { revoked: {} } };
+const revocationCache = { loadedAt: 0, etag: null, failClosedUntil: 0, data: { revoked: {} } };
 const REVOCATION_TTL_MS = 30_000;
+const MAX_WRITE_ATTEMPTS = 5;
 
 const now = () => Date.now();
 
@@ -22,26 +30,53 @@ function ttlHours() {
 }
 
 function revocationBucket() {
-  return process.env.ENQUIRIES_BUCKET || process.env.S3_BUCKET || "";
+  return process.env.ENQUIRIES_BUCKET || "";
+}
+
+function s3() {
+  return new S3Client({ region: process.env.AWS_REGION || "ap-south-1" });
+}
+
+function isNotFound(e) {
+  return e?.name === "NoSuchKey" || e?.$metadata?.httpStatusCode === 404;
+}
+
+function isPreconditionFailed(e) {
+  return e?.name === "PreconditionFailed" || e?.$metadata?.httpStatusCode === 412;
+}
+
+function invalidateCache() {
+  revocationCache.loadedAt = 0;
+  revocationCache.etag = null;
+  revocationCache.data = { revoked: {} };
 }
 
 async function loadRevocations() {
   const bucket = revocationBucket();
   if (!bucket) return revocationCache.data;
-  if (now() - revocationCache.loadedAt < REVOCATION_TTL_MS) return revocationCache.data;
+  if (revocationCache.loadedAt && now() - revocationCache.loadedAt < REVOCATION_TTL_MS) return revocationCache.data;
+  let res;
   try {
-    const s3 = new S3Client({ region: process.env.AWS_REGION || "ap-south-1" });
-    const res = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: REVOCATION_KEY }));
-    const text = await res.Body.transformToString();
-    const data = JSON.parse(text);
-    if (data && typeof data === "object") {
-      revocationCache.data = { revoked: data.revoked && typeof data.revoked === "object" ? data.revoked : {} };
+    res = await s3().send(new GetObjectCommand({ Bucket: bucket, Key: REVOCATION_KEY }));
+  } catch (e) {
+    if (isNotFound(e)) {
+      invalidateCache();
+      return revocationCache.data;
     }
-  } catch {
-    // keep in-memory cache when durable store unavailable
+    invalidateCache();
+    throw new SessionStoreError("Revocation store unavailable");
   }
-  revocationCache.loadedAt = now();
-  return revocationCache.data;
+  try {
+    const data = JSON.parse(await res.Body.transformToString());
+    if (!data || typeof data !== "object") throw new Error("Invalid revocation state");
+    revocationCache.data = { revoked: data.revoked && typeof data.revoked === "object" ? data.revoked : {} };
+    revocationCache.etag = res.ETag || null;
+    revocationCache.loadedAt = now();
+    return revocationCache.data;
+  } catch {
+    invalidateCache();
+    throw new SessionStoreError("Revocation store unavailable");
+  }
 }
 
 async function saveRevocations(data) {
@@ -49,15 +84,27 @@ async function saveRevocations(data) {
   if (!bucket) {
     revocationCache.data = data;
     revocationCache.loadedAt = now();
-    return;
+    return true;
   }
-  revocationCache.data = data;
-  revocationCache.loadedAt = now();
+  const condition = revocationCache.etag ? { IfMatch: revocationCache.etag } : { IfNoneMatch: "*" };
   try {
-    const s3 = new S3Client({ region: process.env.AWS_REGION || "ap-south-1" });
-    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: REVOCATION_KEY, Body: JSON.stringify(data), ContentType: "application/json" }));
-  } catch {
-    // in-memory fallback
+    await s3().send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: REVOCATION_KEY,
+        Body: JSON.stringify(data),
+        ContentType: "application/json",
+        ...condition,
+      })
+    );
+    invalidateCache();
+    revocationCache.failClosedUntil = 0;
+    return true;
+  } catch (e) {
+    invalidateCache();
+    if (isPreconditionFailed(e)) return false;
+    revocationCache.failClosedUntil = now() + REVOCATION_TTL_MS;
+    throw new SessionStoreError("Revocation store unavailable");
   }
 }
 
@@ -106,17 +153,26 @@ export function verifySessionToken(token, secret) {
 }
 
 export async function isRevoked(jti) {
-  if (!jti) return true;
-  const data = await loadRevocations();
-  const exp = data.revoked?.[jti];
-  return Number.isFinite(exp) && exp >= now();
+  if (!jti || now() < revocationCache.failClosedUntil) return true;
+  try {
+    const data = await loadRevocations();
+    const exp = data.revoked?.[jti];
+    return Number.isFinite(exp) && exp >= now();
+  } catch (e) {
+    if (e instanceof SessionStoreError) return true;
+    throw e;
+  }
 }
 
 export async function revokeSession(jti, exp) {
   if (!jti) return;
-  const data = pruneRevocations(await loadRevocations());
-  data.revoked[jti] = Number.isFinite(exp) ? exp : now() + ttlHours() * 3600_000;
-  await saveRevocations(data);
+  const expires = Number.isFinite(exp) ? exp : now() + ttlHours() * 3600_000;
+  for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
+    const data = pruneRevocations(await loadRevocations());
+    data.revoked[jti] = expires;
+    if (await saveRevocations(data)) return;
+  }
+  throw new SessionStoreError("Could not revoke session after concurrent updates");
 }
 
 export async function verifySession(token, secret) {
@@ -129,6 +185,8 @@ export async function verifySession(token, secret) {
 
 export function __resetSessionStoreForTests() {
   revocationCache.loadedAt = 0;
+  revocationCache.etag = null;
+  revocationCache.failClosedUntil = 0;
   revocationCache.data = { revoked: {} };
 }
 
