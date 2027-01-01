@@ -81,6 +81,12 @@ data "aws_iam_policy_document" "lambda" {
   }
 
   statement {
+    sid       = "ReadWriteProductImages"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["${var.s3_bucket_arn}/products/*"]
+  }
+
+  statement {
     sid       = "DeleteOrphanImages"
     actions   = ["s3:DeleteObject"]
     resources = ["${var.s3_bucket_arn}/products/*"]
@@ -90,6 +96,12 @@ data "aws_iam_policy_document" "lambda" {
     sid       = "SaveEnquiries"
     actions   = ["s3:PutObject"]
     resources = ["${var.enquiries_bucket_arn}/enquiries/*"]
+  }
+
+  statement {
+    sid       = "ManageAdminState"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["${var.enquiries_bucket_arn}/admin/*"]
   }
 
   statement {

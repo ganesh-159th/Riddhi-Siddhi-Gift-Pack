@@ -3,6 +3,9 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { handler } from "../lambda/save-products/index.mjs";
 import { signSession } from "../shared/session.mjs";
 import { corsHeaders, isAllowedOrigin } from "../shared/http.mjs";
+import { createS3StateMock } from "./s3-state.js";
+
+const s3 = createS3StateMock();
 
 const REPO = "ganesh-159th/Riddhi-Siddhi-Gift-Pack";
 
@@ -37,6 +40,8 @@ beforeEach(async () => {
   delete process.env.SSM_PREFIX;
   const { __resetSessionStoreForTests } = await import("../shared/session.mjs");
   const { __resetLoginThrottleForTests } = await import("../shared/login-throttle.mjs");
+  s3.reset();
+  vi.spyOn(S3Client.prototype, "send").mockImplementation((cmd) => s3.send(cmd));
   __resetSessionStoreForTests();
   __resetLoginThrottleForTests();
 });
@@ -220,8 +225,31 @@ describe("admin API routing", () => {
     const logout = result(await handler(event("/api/admin-logout", {}, { cookie: `rsp_admin_session=${token}` })));
     expect(logout.status).toBe(200);
 
+    const { __resetSessionStoreForTests } = await import("../shared/session.mjs");
+    __resetSessionStoreForTests();
     const after = result(await handler(event("/api/history-products", { action: "list" }, { cookie: `rsp_admin_session=${token}` })));
     expect(after.status).toBe(401);
+  });
+
+  test("blocks admin login when the throttle store is unavailable", async () => {
+    s3.state.failGet = true;
+    const res = result(await handler(event("/api/admin-login", { password: "admin-password" })));
+    expect(res.status).toBe(503);
+    expect(res.body.ok).toBe(false);
+  });
+
+  test("fails closed on logout when revocation cannot be persisted", async () => {
+    const login = result(await handler(event("/api/admin-login", { password: "admin-password" })));
+    const setCookie = (login.multiValueHeaders["Set-Cookie"] || []).join(";");
+    const token = /rsp_admin_session=([^;]+)/.exec(setCookie)?.[1];
+    expect(token).toBeTruthy();
+
+    s3.state.failPut = true;
+    const logout = result(await handler(event("/api/admin-logout", {}, { cookie: `rsp_admin_session=${token}` })));
+    expect(logout.status).toBe(503);
+
+    const history = result(await handler(event("/api/history-products", { action: "list" }, { cookie: `rsp_admin_session=${token}` })));
+    expect(history.status).toBe(401);
   });
 
 

@@ -1,27 +1,27 @@
 import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
+import { createS3StateMock } from "./s3-state.js";
 
-const s3State = { body: null, throwGet: false, throwPut: false, puts: [] };
-vi.mock("@aws-sdk/client-s3", () => {
-  class S3Client { async send(cmd) { return cmd._run(s3State); } }
-  class GetObjectCommand { constructor(i){ this.i=i; } _run(s){ if(s.throwGet) throw new Error("no"); return { Body:{ transformToString: async()=>s.body } }; } }
-  class PutObjectCommand { constructor(i){ this.i=i; } _run(s){ if(s.throwPut) throw new Error("no"); s.puts.push(this.i); return {}; } }
-  return { S3Client, GetObjectCommand, PutObjectCommand };
-});
+const s3 = createS3StateMock();
+vi.mock("@aws-sdk/client-s3", () => ({
+  S3Client: class { async send(cmd) { return s3.send(cmd); } },
+  GetObjectCommand: class { constructor(i) { this.input = i; } },
+  PutObjectCommand: class { constructor(i) { this.input = i; } },
+}));
 
-const { signSession, verifySessionToken, verifySession, isRevoked, revokeSession, verifyRequestSession, __resetSessionStoreForTests } = await import("../shared/session.mjs");
+const { signSession, verifySessionToken, verifySession, isRevoked, revokeSession, verifyRequestSession, SessionStoreError, __resetSessionStoreForTests } = await import("../shared/session.mjs");
 
-const envKeys = ["JWT_SECRET","SESSION_TTL_HOURS","ENQUIRIES_BUCKET","S3_BUCKET","AWS_REGION"];
+const envKeys = ["JWT_SECRET", "SESSION_TTL_HOURS", "ENQUIRIES_BUCKET", "S3_BUCKET", "AWS_REGION"];
 let saved;
 beforeEach(() => {
-  saved = {}; for (const k of envKeys) saved[k]=process.env[k];
+  saved = {}; for (const k of envKeys) saved[k] = process.env[k];
   process.env.JWT_SECRET = "test-secret";
   delete process.env.ENQUIRIES_BUCKET; delete process.env.S3_BUCKET;
-  s3State.body = null; s3State.throwGet = false; s3State.throwPut = false; s3State.puts = [];
+  s3.reset();
   __resetSessionStoreForTests();
   vi.useRealTimers();
 });
 afterEach(() => {
-  for (const k of envKeys) { if (saved[k]===undefined) delete process.env[k]; else process.env[k]=saved[k]; }
+  for (const k of envKeys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
   vi.useRealTimers();
 });
 
@@ -48,16 +48,16 @@ describe("session", () => {
     // bad JSON payload with valid signature
     const payload = Buffer.from("not-json").toString("base64url");
     const { createHmac } = await import("node:crypto");
-    const sig = createHmac("sha256","test-secret").update(payload).digest("base64url");
+    const sig = createHmac("sha256", "test-secret").update(payload).digest("base64url");
     expect(verifySessionToken(`${payload}.${sig}`, "test-secret")).toBeNull();
   });
 
   test("verifySessionToken rejects expired/wrong sub/missing jti", async () => {
     const { createHmac } = await import("node:crypto");
-    const sign = (obj) => { const p=Buffer.from(JSON.stringify(obj)).toString("base64url"); return `${p}.${createHmac("sha256","test-secret").update(p).digest("base64url")}`; };
-    expect(verifySessionToken(sign({ sub:"user", jti:"j", iat:1, exp:Date.now()+10000 }), "test-secret")).toBeNull();
-    expect(verifySessionToken(sign({ sub:"admin", jti:"j", iat:1, exp:Date.now()-1000 }), "test-secret")).toBeNull();
-    expect(verifySessionToken(sign({ sub:"admin", iat:1, exp:Date.now()+10000 }), "test-secret")).toBeNull();
+    const sign = (obj) => { const p = Buffer.from(JSON.stringify(obj)).toString("base64url"); return `${p}.${createHmac("sha256", "test-secret").update(p).digest("base64url")}`; };
+    expect(verifySessionToken(sign({ sub: "user", jti: "j", iat: 1, exp: Date.now() + 10000 }), "test-secret")).toBeNull();
+    expect(verifySessionToken(sign({ sub: "admin", jti: "j", iat: 1, exp: Date.now() - 1000 }), "test-secret")).toBeNull();
+    expect(verifySessionToken(sign({ sub: "admin", iat: 1, exp: Date.now() + 10000 }), "test-secret")).toBeNull();
   });
 
   test("revocation works in-memory and prunes expired", async () => {
@@ -79,26 +79,62 @@ describe("session", () => {
     expect(await verifyRequestSession({ headers: new Headers() }, {}, "test-secret")).toBeNull();
   });
 
-  test("durable store load/save and fallback", async () => {
-    process.env.S3_BUCKET = "bucket";
+  test("durable store load/save uses conditional writes", async () => {
+    process.env.ENQUIRIES_BUCKET = "state-bucket";
     __resetSessionStoreForTests();
-    s3State.body = JSON.stringify({ revoked: { j1: Date.now()+100000 } });
+    s3.writeExternally("admin/revoked-sessions.json", { revoked: { j1: Date.now() + 100000 } });
     expect(await isRevoked("j1")).toBe(true);
-    // cache hit
-    expect(await isRevoked("j1")).toBe(true);
-    await revokeSession("j2", Date.now()+100000);
-    expect(s3State.puts.length).toBeGreaterThan(0);
-    // save fallback on error
-    s3State.throwPut = true;
-    await revokeSession("j3", Date.now()+100000);
-    expect(await isRevoked("j3")).toBe(true);
+    expect(await isRevoked("j1")).toBe(true); // cache hit
+    await revokeSession("j2", Date.now() + 100000);
+    expect(s3.state.puts.length).toBe(1);
+    expect(s3.state.puts[0].IfMatch).toBe('"1"');
+    expect(await isRevoked("j2")).toBe(true);
   });
 
-  test("load fallback on S3 error keeps memory", async () => {
-    process.env.S3_BUCKET = "bucket";
-    __resetSessionStoreForTests();
-    s3State.throwGet = true;
+  test("missing state object starts empty and uses If-None-Match", async () => {
+    process.env.ENQUIRIES_BUCKET = "state-bucket";
     expect(await isRevoked("none")).toBe(false);
+    await revokeSession("j1", Date.now() + 100000);
+    expect(s3.state.puts[0].IfNoneMatch).toBe("*");
+    expect(await isRevoked("j1")).toBe(true);
+  });
+
+  test("concurrent revocations merge instead of clobbering", async () => {
+    process.env.ENQUIRIES_BUCKET = "state-bucket";
+    const exp = Date.now() + 100000;
+    await revokeSession("existing", exp);
+    s3.writeExternally("admin/revoked-sessions.json", { revoked: { existing: exp, fromOtherContainer: exp } });
+    __resetSessionStoreForTests();
+    s3.state.preconditionOnce = 1;
+    await revokeSession("mine", exp);
+    expect(await isRevoked("existing")).toBe(true);
+    expect(await isRevoked("fromOtherContainer")).toBe(true);
+    expect(await isRevoked("mine")).toBe(true);
+    expect(s3.state.puts.length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("fails closed on S3 read error without trusting stale cache", async () => {
+    process.env.ENQUIRIES_BUCKET = "state-bucket";
+    const s = signSession("test-secret", 1);
+    expect((await verifySession(s.token, "test-secret"))?.jti).toBe(s.jti);
+    __resetSessionStoreForTests();
+    s3.state.failGet = true;
+    expect(await isRevoked(s.jti)).toBe(true);
+    expect(await verifySession(s.token, "test-secret")).toBeNull();
+    s3.state.failGet = false;
+    expect((await verifySession(s.token, "test-secret"))?.jti).toBe(s.jti);
+  });
+
+  test("fails closed on S3 write error", async () => {
+    process.env.ENQUIRIES_BUCKET = "state-bucket";
+    const s = signSession("test-secret", 1);
+    s3.state.failPut = true;
+    await expect(revokeSession(s.jti, s.exp)).rejects.toThrow(SessionStoreError);
+    expect(await verifySession(s.token, "test-secret")).toBeNull();
+    s3.state.failPut = false;
+    await revokeSession(s.jti, s.exp);
+    expect(await verifySession(s.token, "test-secret")).toBeNull();
+    expect(await isRevoked(s.jti)).toBe(true);
   });
 
   test("isRevoked true for missing jti", async () => {

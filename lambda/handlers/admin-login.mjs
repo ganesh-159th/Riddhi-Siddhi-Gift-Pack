@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { signSession } from "../../shared/session.mjs";
 import { clearSessionCookie, corsHeaders, getClientIp, isAllowedOrigin, jsonResponse, sessionCookie } from "../../shared/http.mjs";
-import { checkLoginThrottle, clearLoginFailures, recordLoginFailure } from "../../shared/login-throttle.mjs";
+import { checkLoginThrottle, clearLoginFailures, recordLoginFailure, ThrottleStoreError } from "../../shared/login-throttle.mjs";
 
 // Admin login (issue #18, #137): verifies password, enforces throttling/lockout,
 // returns short-lived signed session in HttpOnly cookie.
@@ -36,34 +36,41 @@ export default async (req) => {
 
   const ip = getClientIp(req);
   const account = "admin";
-  const throttle = await checkLoginThrottle({ ip, account });
-  if (!throttle.allowed) {
-    const retryAfter = Math.max(1, Math.ceil(throttle.retryAfterMs / 1000));
-    return jsonResponse(
-      req,
-      429,
-      { ok: false, message: "Too many failed login attempts. Try again later.", retryAfter },
-      { "Retry-After": String(retryAfter) }
-    );
-  }
-
-  if (!body.password || !safeEqual(body.password, password)) {
-    const failure = await recordLoginFailure({ ip, account });
-    if (failure.locked) {
-      const retryAfter = Math.max(1, Math.ceil(failure.retryAfterMs / 1000));
+  try {
+    const throttle = await checkLoginThrottle({ ip, account });
+    if (!throttle.allowed) {
+      const retryAfter = Math.max(1, Math.ceil(throttle.retryAfterMs / 1000));
       return jsonResponse(
         req,
         429,
-        { ok: false, message: "Too many failed login attempts. Account temporarily locked.", retryAfter },
+        { ok: false, message: "Too many failed login attempts. Try again later.", retryAfter },
         { "Retry-After": String(retryAfter) }
       );
     }
-    return jsonResponse(req, 401, { ok: false, message: "Invalid admin password." }, {
-      "Set-Cookie": clearSessionCookie(req),
-    });
-  }
 
-  await clearLoginFailures({ ip, account });
+    if (!body.password || !safeEqual(body.password, password)) {
+      const failure = await recordLoginFailure({ ip, account });
+      if (failure.locked) {
+        const retryAfter = Math.max(1, Math.ceil(failure.retryAfterMs / 1000));
+        return jsonResponse(
+          req,
+          429,
+          { ok: false, message: "Too many failed login attempts. Account temporarily locked.", retryAfter },
+          { "Retry-After": String(retryAfter) }
+        );
+      }
+      return jsonResponse(req, 401, { ok: false, message: "Invalid admin password." }, {
+        "Set-Cookie": clearSessionCookie(req),
+      });
+    }
+
+    await clearLoginFailures({ ip, account });
+  } catch (e) {
+    if (e instanceof ThrottleStoreError) {
+      return jsonResponse(req, 503, { ok: false, message: "Login is temporarily unavailable. Try again shortly." });
+    }
+    throw e;
+  }
   const { token, exp } = signSession(secret, process.env.SESSION_TTL_HOURS);
   const maxAge = Math.max(0, Math.floor((exp - Date.now()) / 1000));
   return jsonResponse(
