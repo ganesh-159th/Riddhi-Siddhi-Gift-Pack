@@ -64,8 +64,8 @@ Everything is gated by CI/CD. There is no path to production that bypasses the p
   - **`Visual regression (UI gate)`** — screenshots the rendered site (navbar desktop/mobile, hero,
     products, footer) and pixel-compares it against committed baselines. Any branch that **changes
     the UI** fails here and cannot merge until the change is intentional (see below).
-  - **`Dependency audit (npm audit)`** — blocks **pushes to `main`** (with retries to ride out
-    transient npm 503s); report-only on branches/PRs so a flaky registry never blocks feature work.
+  - **`Dependency audit (npm audit)`** — blocks **PRs, branches and pushes to `main`** on high/critical
+    advisories (with retries to ride out transient npm 503s). Required status check on `main`.
   - **`Dependency review`** — optional PR gate that blocks a merge when a dependency with a known
     vulnerability is added; active only when GitHub Advanced Security is enabled (see below).
 - **CodeQL** (`.github/workflows/codeql.yml`) — semantic security scanning on every push/PR plus a
@@ -74,19 +74,35 @@ Everything is gated by CI/CD. There is no path to production that bypasses the p
   running alongside npm audit on every push/PR:
   - **`Snyk static analysis (dependencies + SAST)`** — Snyk Open Source checks `package.json` /
     `package-lock.json` against Snyk's advisory database; Snyk Code scans our source. Both use
-    `--severity-threshold=high` and block pushes to `main` (report-only on branches/PRs). Skipped
-    with a notice when `SNYK_TOKEN` is not configured.
+    `--severity-threshold=high` and block **PRs, branches and pushes to `main`** on findings. Skipped
+    with a notice (job passes) when `SNYK_TOKEN` is not configured, e.g. fork PRs.
   - **`OWASP ZAP (dynamic scan of built site)`** — builds this commit's `dist/`, serves it with
     `vite preview` and runs a passive ZAP baseline over HTTP. Report-only (artifact
     `zap-dast-report`) so first-run findings do not block unrelated work; `.zap/rules.tsv` filters
     headers that only exist at the CloudFront edge.
 - **Deploy** (`.github/workflows/deploy.yml`) — production deploys are **main-only** and serialized
   (`cancel-in-progress: false`, so a production deploy is never cancelled mid-flight):
-  1. Assumes an IAM role through GitHub OIDC.
-  2. Snapshots the current site to `s3://<bucket>/rollbacks/<sha>/`.
-  3. Syncs `dist/` to S3 (immutable caching for `images/`, `no-store` for HTML + `products.json`).
-   4. Invalidates the CloudFront cache and smoke-tests the live URL.
-   5. **Rollback:** on any failure the previous snapshot is restored and the cache re-invalidated.
+  1. **Pre-deploy gate (`Verify required checks`):** queries the GitHub Checks API on the pushed
+     commit and requires `Quality gates (lint, tests, build)`, `E2E (landing + admin)`,
+     `Terraform (fmt + validate)`, `Dependency audit (npm audit)` and
+     `Snyk static analysis (dependencies + SAST)` to conclude `success`. Any failure/cancellation of
+     those checks, of `CodeQL` (`CodeQL (javascript-typescript)` must also succeed when
+     `ENABLE_GHAS=true`), or of Terraform `Apply` (when the `Terraform` workflow ran for this commit)
+     fails the gate immediately — `Deploy to production` never starts. It also waits until pending
+     checks finish (up to 35 minutes, then fails closed). `Visual regression (UI gate)` and CodeQL are
+     allowed to be `skipped` because they are PR-only / GHAS-gated. `Build static site` runs in
+     parallel and only produces the `dist` artifact; it cannot publish anything.
+  2. Only after **both** `Verify required checks` and `Build static site` succeed does
+     `Deploy to production` request **`environment: production` reviewer approval**, then assume an
+     IAM role through GitHub OIDC. (On commits that trigger Terraform `Apply`, approve the Terraform
+     apply first so the check gate can pass.)
+  3. Snapshots the current site to `s3://<bucket>/rollbacks/<sha>/`.
+  4. Syncs `dist/` to S3 (immutable caching for `images/`, `no-store` for HTML + `products.json`).
+  5. Invalidates the CloudFront cache and smoke-tests the live URL.
+  6. **Rollback:** restores the pre-deploy snapshot and re-invalidates CloudFront **only** when the S3
+     deploy sync, CloudFront invalidation or live smoke test fails. Failures after a successful smoke
+     test (`Write deployment summary` or `Prune old rollbacks` errors, both `continue-on-error`) and
+     pre-deploy backup errors never roll back the live site.
 
 ## One-time AWS setup
 
@@ -179,11 +195,22 @@ Everything is gated by CI/CD. There is no path to production that bypasses the p
 
 - **Environment protection** — `Settings → Environments → production → Add protection rule → Required
   reviewers`. Optionally give jobs a `timeout-minutes`. This pauses deploys until a reviewer approves.
-- **Branch protection** — `Settings → Branches → main → Add rule`: require a pull request within at
-  least one review, and require status checks to pass before merging. Add these status checks:
-  **`Quality gates (lint, tests, build)`**, **`Visual regression (UI gate)`**,
-  **`Dependency audit (npm audit)`** and **`Snyk static analysis (dependencies + SAST)`** (all run
-  on PRs; the Snyk check needs `SNYK_TOKEN` to be set).
+- **Branch protection** — `Settings → Branches → main` (`Branch protection rules`, source of truth
+  mirrored in `docs/ops-runbook.md`):
+  - Enable **Require a pull request before merging** (require at least one approving review).
+  - Enable **Require status checks to pass before merging** AND **Require branches to be up to date
+    before merging** (`strict: true`).
+  - Add these **exact job (check-run) names** as required status checks (not the workflow names `CI`
+    or `Security scans`):
+    1. `Quality gates (lint, tests, build)`
+    2. `E2E (landing + admin)`
+    3. `Visual regression (UI gate)`
+    4. `Dependency audit (npm audit)`
+    5. `Snyk static analysis (dependencies + SAST)`
+  - Both `Dependency audit (npm audit)` and `Snyk static analysis (dependencies + SAST)` exit non-zero
+    on high/critical findings on **PRs as well as `main`**, so these required checks genuinely fail a
+    PR with a high advisory. The Snyk job needs `SNYK_TOKEN` set (already configured); without it
+    (e.g. fork PRs that cannot receive secrets) its Snyk steps skip with a notice and the job passes.
 - **Visual regression — how to bless an intentional UI change**: the **`Update visual baselines`**
   workflow (Actions tab → *workflow_dispatch*) regenerates the committed screenshots on Ubuntu and
   opens a PR. Once that PR's own `Visual regression` check passes and it merges, the new look becomes
