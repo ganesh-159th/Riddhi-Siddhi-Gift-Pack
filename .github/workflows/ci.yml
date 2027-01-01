@@ -444,12 +444,10 @@ jobs:
         run: npm ci
 
       - name: Audit dependencies
-        env:
-          # Only pushes to main are gated; PRs and feature branches are report-only.
-          BLOCKING: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           set -u
           # The npm registry occasionally returns 503, so retry before failing.
+          # High/critical findings block PRs and branches too (issue #198).
           attempts=3
           rc=99
           for i in $(seq 1 "$attempts"); do
@@ -462,12 +460,10 @@ jobs:
               sleep 10
             fi
           done
-          if [ "$BLOCKING" = "true" ]; then
-            echo "Blocking npm audit failure (exit $rc). See 'npm audit fix' locally."
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=Dependency audit::Blocking npm audit failure (exit $rc). See 'npm audit fix' locally." >&2
             exit "$rc"
           fi
-          echo "::notice title=Dependency audit::npm audit exited ${rc} on this branch (non-blocking; gated on main)."
-          exit 0
 
   dependency-review:
     name: Dependency review

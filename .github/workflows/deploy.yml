@@ -21,6 +21,142 @@ env:
   NODE_VERSION: "22"
 
 jobs:
+  verify-checks:
+    name: Verify required checks
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # Least privilege: read check runs only, no OIDC token for this job.
+    permissions:
+      contents: read
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ENABLE_GHAS: ${{ vars.ENABLE_GHAS }}
+    steps:
+      - name: Verify CI, security and Terraform checks on this commit
+        run: |
+          set -euo pipefail
+          sha="${GITHUB_SHA}"
+          ghas="${ENABLE_GHAS:-false}"
+          deadline=$(( $(date +%s) + 2100 ))
+
+          # These run on every push to main and must conclude 'success' on
+          # this exact commit. Visual regression is PR-only (skipped on push),
+          # and Terraform Apply only exists when the Terraform workflow ran.
+          required=(
+            "Quality gates (lint, tests, build)"
+            "E2E (landing + admin)"
+            "Terraform (fmt + validate)"
+            "Dependency audit (npm audit)"
+            "Snyk static analysis (dependencies + SAST)"
+          )
+
+          in_list() {
+            local needle="$1" item
+            shift
+            for item in "$@"; do
+              [ "$item" = "$needle" ] && return 0
+            done
+            return 1
+          }
+
+          is_monitored() {
+            local name="$1"
+            in_list "$name" "${required[@]}" && return 0
+            case "$name" in
+              "Visual regression (UI gate)"|"Apply"|CodeQL*) return 0 ;;
+            esac
+            return 1
+          }
+
+          while true; do
+            failures=()
+            pending=()
+
+            if pages=$(gh api --paginate \
+                "repos/${GITHUB_REPOSITORY}/commits/${sha}/check-runs?per_page=100" 2>/dev/null); then
+              # Latest attempt per check name (supersedes older failed reruns).
+              runs_json=$(jq -s '[.[]?.check_runs[]?] | group_by(.name) | map(max_by(.id) | {name, status, conclusion})' <<< "$pages")
+
+              while IFS= read -r row; do
+                name=$(jq -r '.name' <<< "$row")
+                status=$(jq -r '.status' <<< "$row")
+                conclusion=$(jq -r '.conclusion // ""' <<< "$row")
+
+                if ! is_monitored "$name"; then
+                  continue
+                fi
+
+                if [ "$status" = "completed" ]; then
+                  if in_list "$conclusion" failure cancelled timed_out action_required stale; then
+                    failures+=("$name ($conclusion)")
+                  elif in_list "$name" "${required[@]}"; then
+                    [ "$conclusion" = "success" ] || failures+=("$name ($conclusion)")
+                  elif [ "$name" = "Visual regression (UI gate)" ] || [ "$name" = "Apply" ]; then
+                    [ "$conclusion" = "success" ] || [ "$conclusion" = "skipped" ] || failures+=("$name ($conclusion)")
+                  elif [ "$name" = "CodeQL (javascript-typescript)" ] && [ "$ghas" = "true" ]; then
+                    [ "$conclusion" = "success" ] || failures+=("$name ($conclusion)")
+                  fi
+                fi
+              done < <(jq -c '.[]' <<< "$runs_json")
+
+              for req in "${required[@]}"; do
+                match=$(jq -c --arg n "$req" 'map(select(.name == $n)) | .[0] // empty' <<< "$runs_json")
+                if [ -z "$match" ]; then
+                  pending+=("$req (not reported yet)")
+                else
+                  st=$(jq -r '.status' <<< "$match")
+                  co=$(jq -r '.conclusion // ""' <<< "$match")
+                  if [ "$st" != "completed" ] || [ "$co" != "success" ]; then
+                    pending+=("$req ($st${co:+/$co})")
+                  fi
+                fi
+              done
+
+              if [ "$ghas" = "true" ]; then
+                match=$(jq -c 'map(select(.name == "CodeQL (javascript-typescript)")) | .[0] // empty' <<< "$runs_json")
+                if [ -z "$match" ]; then
+                  pending+=("CodeQL (javascript-typescript) (not reported yet)")
+                else
+                  st=$(jq -r '.status' <<< "$match")
+                  co=$(jq -r '.conclusion // ""' <<< "$match")
+                  if [ "$st" != "completed" ] || [ "$co" != "success" ]; then
+                    pending+=("CodeQL (javascript-typescript) ($st${co:+/$co})")
+                  fi
+                fi
+              fi
+
+              # Never deploy while Terraform apply is still running/waiting.
+              apply_st=$(jq -r 'map(select(.name == "Apply")) | .[0].status // ""' <<< "$runs_json")
+              if [ -n "$apply_st" ] && [ "$apply_st" != "completed" ]; then
+                pending+=("Apply ($apply_st)")
+              fi
+            else
+              pending+=("GitHub Checks API request failed (will retry)")
+            fi
+
+            if [ "${#failures[@]}" -gt 0 ]; then
+              for f in "${failures[@]}"; do
+                echo "::error::Required check failed on $sha: $f" >&2
+              done
+              exit 1
+            fi
+
+            if [ "${#pending[@]}" -eq 0 ]; then
+              echo "OK: all required CI, security and Terraform checks passed on $sha."
+              exit 0
+            fi
+
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Timed out waiting for required checks on $sha: ${pending[*]}" >&2
+              exit 1
+            fi
+
+            echo "Waiting for required checks on $sha: ${pending[*]}"
+            sleep 20
+          done
+
   build:
     name: Build static site
     runs-on: ubuntu-latest
@@ -85,8 +221,8 @@ jobs:
 
   deploy:
     name: Deploy to production (S3 + CloudFront)
-    needs: build
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    needs: [verify-checks, build]
+    if: success() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
     env:
@@ -138,6 +274,7 @@ jobs:
             --region "$AWS_REGION"
 
       - name: Deploy static files to S3
+        id: deploy
         run: |
           set -euo pipefail
           aws s3 sync dist/images "s3://$S3_BUCKET/images" \
@@ -159,12 +296,14 @@ jobs:
             --region "$AWS_REGION" --cache-control "no-store"
 
       - name: Invalidate CloudFront cache
+        id: invalidate
         run: |
           aws cloudfront create-invalidation \
             --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" \
             --paths "/*" --region "$AWS_REGION"
 
       - name: Smoke test live site
+        id: smoke
         run: |
           set -euo pipefail
           # CloudFront edge propagation is not instant after an invalidation, so
@@ -208,6 +347,8 @@ jobs:
           wait_for_status "$SITE_URL/admin.html" 200
 
       - name: Write deployment summary
+        # Housekeeping after smoke test: never roll back a healthy site for this.
+        continue-on-error: true
         run: |
           {
             echo "## Deployed"
@@ -230,6 +371,9 @@ jobs:
         # always-on, bucket-level guarantee. `success() || failure()` (rather
         # than a bare `! cancelled()`) so a non-cancelled run always prunes.
         if: ${{ success() || failure() }}
+        # Cleanup is best-effort (S3 lifecycle also expires rollbacks/*); a prune
+        # error must not fail the job or trigger a rollback of a healthy site.
+        continue-on-error: true
         env:
           MAX_AGE_DAYS: "7"
         run: |
@@ -264,7 +408,9 @@ jobs:
           echo "Done."
 
       - name: Rollback on failure
-        if: failure()
+        # Only roll back when live-site deployment/cache/smoke actually failed.
+        # Failures in backup, summary or prune do NOT trigger a rollback.
+        if: ${{ failure() && (steps.deploy.outcome == 'failure' || steps.invalidate.outcome == 'failure' || steps.smoke.outcome == 'failure') }}
         run: |
           set -euo pipefail
           # Stage the backup locally, then sync from LOCAL disk back to the site

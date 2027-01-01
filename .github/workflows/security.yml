@@ -49,7 +49,7 @@ jobs:
         # Static scan of package.json + package-lock.json against Snyk's
         # vulnerability database. Both scans use continue-on-error so a
         # finding never hides the other scan's report; the gate below fails
-        # the job on main.
+        # the job on PRs, branches and main alike.
         if: env.SNYK_TOKEN != ''
         id: snyk-deps
         continue-on-error: true
@@ -81,18 +81,13 @@ jobs:
           path: snyk.json
           if-no-files-found: ignore
 
-      - name: Gate Snyk findings on main
-        # Same policy as npm audit: high+ findings block pushes to main;
-        # branches and PRs get the report without a failed check.
-        if: env.SNYK_TOKEN != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (steps.snyk-deps.outcome == 'failure' || steps.snyk-code.outcome == 'failure')
+      - name: Gate Snyk findings
+        # Same policy as npm audit: high+ findings block PRs, branches and
+        # pushes to main (issue #198). Forks without SNYK_TOKEN still skip above.
+        if: env.SNYK_TOKEN != '' && (steps.snyk-deps.outcome == 'failure' || steps.snyk-code.outcome == 'failure')
         run: |
-          echo "::error::Snyk scan failed on main (steps: deps=${{ steps.snyk-deps.outcome }}, code=${{ steps.snyk-code.outcome }}). Check the step logs: this can be a high/critical finding or a configuration error such as SNYK-CODE-0005."
+          echo "::error::Snyk scan failed (steps: deps=${{ steps.snyk-deps.outcome }}, code=${{ steps.snyk-code.outcome }}). Check the step logs: this can be a high/critical finding or a configuration error such as SNYK-CODE-0005."
           exit 1
-
-      - name: Report Snyk findings off main
-        if: env.SNYK_TOKEN != '' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') && (steps.snyk-deps.outcome == 'failure' || steps.snyk-code.outcome == 'failure')
-        run: |
-          echo "::warning::Snyk scan did not pass on this branch (steps: deps=${{ steps.snyk-deps.outcome }}, code=${{ steps.snyk-code.outcome }}). Non-blocking here; pushes to main are gated. Check the step logs - this may be a finding or a setup error (for example SNYK-CODE-0005 when Snyk Code is not enabled for the organization)."
 
   zap-dast:
     name: OWASP ZAP (dynamic scan of built site)
